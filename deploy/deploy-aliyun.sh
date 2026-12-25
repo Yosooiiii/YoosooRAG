@@ -68,9 +68,11 @@ else
   echo "[3/4] 已检测到现有 .env，直接使用。"
 fi
 
-# 4. 构建并启动容器栈
-echo "[4/4] 正在构建并启动 PostgreSQL(pgvector) + Backend + Frontend(Nginx)..."
-docker compose -f docker-compose.prod.yml up -d --build
+# 4. 串行构建并启动容器栈（2C2G 避免前后端并发编译导致内存溢出）
+echo "[4/4] 正在串行构建 Frontend + Backend 并启动容器栈..."
+docker compose -f docker-compose.prod.yml build frontend
+docker compose -f docker-compose.prod.yml build backend
+docker compose -f docker-compose.prod.yml up -d
 
 echo ""
 echo "部署指令已执行完成！正在查看容器状态："

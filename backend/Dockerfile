@@ -5,6 +5,8 @@ FROM maven:3.9.9-eclipse-temurin-21 AS builder
 
 WORKDIR /build
 
+ENV MAVEN_OPTS="-Xmx768m -XX:+UseSerialGC"
+
 # Configure Aliyun Maven mirror inline for fast, reliable builds in China
 RUN mkdir -p /root/.m2 && cat <<'EOF' > /root/.m2/settings.xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"

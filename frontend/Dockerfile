@@ -14,7 +14,8 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 COPY frontend/ ./
-RUN npm run build
+ENV NODE_OPTIONS="--max-old-space-size=1536"
+RUN npx vite build
 
 # ==================== Stage 2: Lightweight Nginx SPA + Reverse Proxy ====================
 FROM nginx:1.27-alpine AS runtime
