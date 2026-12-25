@@ -6,11 +6,7 @@
       class="ys-aside"
     >
       <div class="ys-brand" :class="{ collapsed }" @click="router.push('/dashboard')">
-        <svg class="ys-logo-mark" width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-          <rect width="28" height="28" rx="7" fill="#0052d9" />
-          <path d="M7.5 9.5H15.5L11.5 14.5H19.5L13 20.5" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-          <circle cx="20" cy="9.5" r="2" fill="#9cc2ff" />
-        </svg>
+        <BrandLogo :size="30" class="ys-logo-mark" />
         <div v-if="!collapsed" class="ys-brand-text">
           <span class="ys-brand-name">YoosooRAG</span>
           <span class="ys-brand-sub">AI 制度与审批平台</span>
@@ -317,6 +313,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import BrandLogo from '@/components/BrandLogo.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin, type MenuValue } from 'tdesign-vue-next'
 import {

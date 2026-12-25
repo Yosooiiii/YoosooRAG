@@ -2,11 +2,7 @@
   <div class="login-shell">
     <section class="login-aside">
       <div class="aside-brand">
-        <svg width="32" height="32" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-          <rect width="28" height="28" rx="7" fill="#0052d9" />
-          <path d="M7.5 9.5H15.5L11.5 14.5H19.5L13 20.5" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-          <circle cx="20" cy="9.5" r="2" fill="#9cc2ff" />
-        </svg>
+        <BrandLogo :size="34" />
         <span class="aside-brand-name">YoosooRAG</span>
       </div>
 
@@ -99,6 +95,7 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { LockOnIcon, UserIcon } from 'tdesign-icons-vue-next'
+import BrandLogo from '@/components/BrandLogo.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()

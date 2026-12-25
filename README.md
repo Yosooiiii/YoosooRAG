@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="frontend/public/logo-full.svg" alt="YoosooRAG Logo" width="280" />
+</p>
+
 # YoosooRAG V4 — 企业级 RAG 知识库、AI 公文工作台、Flowable 智能审批与统一治理中台
 
 > 基于 **JDK 21 (Virtual Threads) + Spring Boot 3.4 + Spring AI 1.0 + Flowable 7 + PostgreSQL 16 (`pgvector`) + Caffeine + Vue 3 (TDesign Vue Next)** 构建的企业级全栈系统（**157 个后端 Java 源文件 · 23 张业务表 · 118 个 REST 接口 · 4 套 Flowable BPMN 2.0 审批流 · 17 大 TDesign 前端视图**）。
