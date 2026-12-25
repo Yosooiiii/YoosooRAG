@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 # Build from repository root:
 #   docker build -f frontend/Dockerfile -t yosoo-rag-frontend .
 
@@ -20,7 +19,8 @@ RUN npx vite build
 # ==================== Stage 2: Lightweight Nginx SPA + Reverse Proxy ====================
 FROM nginx:1.27-alpine AS runtime
 
-RUN apk add --no-cache tzdata \
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories \
+    && apk add --no-cache tzdata \
     && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
     && echo "Asia/Shanghai" > /etc/timezone
 

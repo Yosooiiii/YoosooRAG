@@ -1,0 +1,27 @@
+# YoosooRAG Local Formal Docker Override (PostgreSQL 16 + pgvector + Backend + Nginx)
+# Usage:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.local.yml up -d --build
+# Ports exposed to localhost:
+#   - Web UI (Nginx):       http://localhost (80)
+#   - Backend API/Swagger:  http://localhost:8080
+#   - PostgreSQL (pgvector): localhost:5432
+
+services:
+  postgres:
+    mem_limit: 512m
+    memswap_limit: 1024m
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  backend:
+    mem_limit: 1536m
+    memswap_limit: 2048m
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DB_POOL_MAX: 15
+      JAVA_OPTS: "-Xms256m -Xmx1024m -XX:+UseG1GC -XX:MaxMetaspaceSize=256m -Djava.security.egd=file:/dev/./urandom"
+
+  frontend:
+    mem_limit: 128m
+    memswap_limit: 256m

@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1.7
-
 # ==================== Stage 1: Maven Build (Aliyun Mirror) ====================
 FROM maven:3.9.9-eclipse-temurin-21 AS builder
 
@@ -41,7 +39,8 @@ FROM eclipse-temurin:21-jre-alpine AS runtime
 
 WORKDIR /app
 
-RUN apk add --no-cache tzdata curl \
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories \
+    && apk add --no-cache tzdata curl \
     && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
     && echo "Asia/Shanghai" > /etc/timezone \
     && addgroup -S yosoo \
