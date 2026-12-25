@@ -1,0 +1,44 @@
+# Compiled & Build outputs
+target/
+build/
+dist/
+out/
+*.class
+*.jar
+*.war
+*.ear
+
+# IDE & Editor
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# Environment & Secrets (NEVER commit real keys!)
+.env
+.env.local
+.env.*.local
+application-local.yml
+
+# Logs & Temp
+logs/
+*.log
+*.tmp
+uploads/
+
+# OS files
+.DS_Store
+Thumbs.db

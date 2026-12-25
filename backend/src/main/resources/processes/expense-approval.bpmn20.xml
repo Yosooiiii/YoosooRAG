@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:flowable="http://flowable.org/bpmn"
+             targetNamespace="http://yosoo.com/oa/processes">
+
+    <!--
+      企业差旅/费用报销审批流 (BPMN 2.0)
+      亮点流程：
+      发起申请 -> [ServiceTask: AI合规预审] -> 部门经理审批 -> (排他网关: 金额>5000?)
+                                                             ├─ 是 -> 财务复核 -> 结束
+                                                             └─ 否 -> 结束
+    -->
+    <process id="expenseApprovalProcess" name="企业差旅与费用报销审批流（含AI合规预审）" isExecutable="true">
+
+        <startEvent id="startEvent" name="员工提交报销单"/>
+        <sequenceFlow id="flow_start_to_ai" sourceRef="startEvent" targetRef="aiComplianceAuditTask"/>
+
+        <!-- 核心亮点：Flowable 自动服务节点，回调 Spring Bean 执行 RAG 制度检索 + AI 合规预审 -->
+        <serviceTask id="aiComplianceAuditTask"
+                     name="AI 制度合规预审"
+                     flowable:delegateExpression="${aiComplianceAuditDelegate}"/>
+        <sequenceFlow id="flow_ai_to_manager" sourceRef="aiComplianceAuditTask" targetRef="deptManagerApproveTask"/>
+
+        <!-- 人工节点 1：部门经理审批（审批页面会展示上一步 AI 预审生成的风险卡片） -->
+        <userTask id="deptManagerApproveTask"
+                  name="部门经理审批"
+                  flowable:candidateGroups="MANAGER,ADMIN"/>
+        <sequenceFlow id="flow_manager_to_gw" sourceRef="deptManagerApproveTask" targetRef="managerDecisionGateway"/>
+
+        <!-- 排他网关 1：判断部门经理是否同意 -->
+        <exclusiveGateway id="managerDecisionGateway" name="经理审批结果"/>
+        <sequenceFlow id="flow_manager_reject" name="驳回" sourceRef="managerDecisionGateway" targetRef="endRejected">
+            <conditionExpression xsi:type="tFormalExpression">${!approved}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="flow_manager_pass_high" name="同意且金额>5000或高风险" sourceRef="managerDecisionGateway" targetRef="financeApproveTask">
+            <conditionExpression xsi:type="tFormalExpression">${approved &amp;&amp; (amount > 5000 || aiRiskLevel == 'HIGH')}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="flow_manager_pass_low" name="同意且低金额低风险直接通过" sourceRef="managerDecisionGateway" targetRef="endApproved">
+            <conditionExpression xsi:type="tFormalExpression">${approved &amp;&amp; amount &lt;= 5000 &amp;&amp; aiRiskLevel != 'HIGH'}</conditionExpression>
+        </sequenceFlow>
+
+        <!-- 人工节点 2：财务复核（高金额或 AI 标记 HIGH 风险时必须经过财务把关） -->
+        <userTask id="financeApproveTask"
+                  name="财务部合规复核"
+                  flowable:candidateGroups="FINANCE,ADMIN"/>
+        <sequenceFlow id="flow_finance_to_gw" sourceRef="financeApproveTask" targetRef="financeDecisionGateway"/>
+
+        <exclusiveGateway id="financeDecisionGateway" name="财务审批结果"/>
+        <sequenceFlow id="flow_finance_approve" name="财务通过" sourceRef="financeDecisionGateway" targetRef="endApproved">
+            <conditionExpression xsi:type="tFormalExpression">${approved}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="flow_finance_reject" name="财务驳回" sourceRef="financeDecisionGateway" targetRef="endRejected">
+            <conditionExpression xsi:type="tFormalExpression">${!approved}</conditionExpression>
+        </sequenceFlow>
+
+        <endEvent id="endApproved" name="审批通过"/>
+        <endEvent id="endRejected" name="审批驳回"/>
+    </process>
+</definitions>

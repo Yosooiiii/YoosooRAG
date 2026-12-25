@@ -1,0 +1,41 @@
+services:
+  # PostgreSQL 16 + pgvector：一库同时支撑 业务数据 + Flowable 审批流表 + RAG 向量检索
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: yosoo-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-yosoo_rag}
+      POSTGRES_USER: ${POSTGRES_USER:-yosoo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-yosoo_dev_pass}
+      TZ: Asia/Shanghai
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-yosoo} -d ${POSTGRES_DB:-yosoo_rag}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis 7：Token 缓存、多轮对话上下文记忆、接口限流
+  redis:
+    image: redis:7-alpine
+    container_name: yosoo-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --requirepass ${REDIS_PASSWORD:-yosoo_redis_pass} --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-yosoo_redis_pass}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  redis_data:

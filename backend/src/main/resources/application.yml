@@ -1,0 +1,88 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: yosoo-rag-backend
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+
+  # PostgreSQL 16 (同时承载业务表、Flowable 表、pgvector 向量表)
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${POSTGRES_DB:yosoo_rag}
+    username: ${POSTGRES_USER:yosoo}
+    password: ${POSTGRES_PASSWORD:yosoo_dev_pass}
+    driver-class-name: org.postgresql.Driver
+
+  # Redis 缓存配置
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:yosoo_redis_pass}
+      timeout: 3s
+
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 25MB
+
+  # Spring AI 统一模型与向量库配置（兼容 DeepSeek / 通义千问 / 硅基流动 / OpenAI / Ollama）
+  ai:
+    openai:
+      base-url: ${AI_BASE_URL:https://api.deepseek.com}
+      api-key: ${AI_API_KEY:demo-placeholder-key}
+      chat:
+        options:
+          model: ${AI_CHAT_MODEL:deepseek-chat}
+          temperature: 0.2
+      embedding:
+        options:
+          model: ${AI_EMBEDDING_MODEL:text-embedding-3-small}
+    vectorstore:
+      pgvector:
+        initialize-schema: true
+        schema-name: public
+        table-name: kb_vector_store
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
+        dimensions: ${AI_EMBEDDING_DIMENSIONS:1536}
+
+# Flowable 7 工作流引擎配置
+flowable:
+  database-schema-update: true
+  async-executor-activate: false
+  check-process-definitions: true
+  process-definition-location-prefix: classpath*:/processes/
+
+# MyBatis-Plus 配置
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+# OpenAPI / Swagger 在线文档
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha
+
+# 项目自定义配置
+yosoo:
+  jwt:
+    secret: ${JWT_SECRET:YoosooRagEnterpriseJwtSecretKeyForSpringBoot3AndJdk21Demo2026}
+    expiration-ms: 86400000 # 24 小时
+  ai:
+    # 脚手架贴心开关：true 表示未配置真实 API Key 时使用本地规则/模拟检索跑通演示；
+    # 填入真实 AI_API_KEY 后改为 false 即可无缝切换真实大模型 + pgvector 检索！
+    mock-enabled: ${AI_MOCK_ENABLED:true}
+    chunk-size: 500
+    chunk-overlap: 80
+    top-k: 4
+    similarity-threshold: 0.55

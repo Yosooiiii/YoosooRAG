@@ -1,0 +1,6 @@
+# 本地开发环境覆盖配置
+logging:
+  level:
+    com.yosoo.rag: DEBUG
+    org.flowable: INFO
+    org.springframework.ai: INFO
