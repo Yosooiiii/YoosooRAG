@@ -34,7 +34,18 @@ export function bizTypeLabel(type?: string): string {
   const map: Record<string, string> = {
     EXPENSE: '差旅报销',
     LEAVE: '考勤请假',
-    PURCHASE: '物资采购'
+    PURCHASE: '物资采购',
+    CONTRACT: '合同用印'
+  }
+  return type ? map[type] || type : '-'
+}
+
+export function docTypeLabel(type?: string): string {
+  const map: Record<string, string> = {
+    NOTICE: '通知公告',
+    REPORT: '请示报告',
+    POLICY: '规章制度',
+    CONTRACT: '合同文本'
   }
   return type ? map[type] || type : '-'
 }

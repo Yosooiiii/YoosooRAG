@@ -2,13 +2,18 @@ package com.yosoo.rag.module.rag.controller;
 
 import com.yosoo.rag.common.api.Result;
 import com.yosoo.rag.common.security.SecurityContextHelper;
+import com.yosoo.rag.module.rag.dto.BatchDeleteRequest;
 import com.yosoo.rag.module.rag.dto.CategoryRequest;
 import com.yosoo.rag.module.rag.dto.ChunkUpdateRequest;
+import com.yosoo.rag.module.rag.dto.CreateTextDocRequest;
 import com.yosoo.rag.module.rag.dto.DocUpdateRequest;
+import com.yosoo.rag.module.rag.dto.RagDebugSearchRequest;
+import com.yosoo.rag.module.rag.dto.RagDebugSearchVO;
 import com.yosoo.rag.module.rag.dto.ReindexRequest;
 import com.yosoo.rag.module.rag.entity.KbCategory;
 import com.yosoo.rag.module.rag.entity.KbChunk;
 import com.yosoo.rag.module.rag.entity.KnowledgeDoc;
+import com.yosoo.rag.module.rag.pipeline.HybridRetriever;
 import com.yosoo.rag.module.rag.service.KnowledgeDocService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,6 +24,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 
 @Tag(name = "2. 企业知识库与 Chunk Studio")
 @RestController
@@ -27,6 +33,7 @@ import java.util.List;
 public class KnowledgeDocController {
 
     private final KnowledgeDocService knowledgeDocService;
+    private final HybridRetriever hybridRetriever;
 
     @Operation(summary = "查询知识库分类列表")
     @GetMapping("/categories")
@@ -104,5 +111,32 @@ public class KnowledgeDocController {
         Integer chunkSize = request != null ? request.getChunkSize() : null;
         Integer chunkOverlap = request != null ? request.getChunkOverlap() : null;
         return Result.ok(knowledgeDocService.reindexDoc(id, chunkSize, chunkOverlap, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "在线创建 Markdown 制度文档并切片入库")
+    @PostMapping("/docs/create-text")
+    public Result<KnowledgeDoc> createTextDoc(@Valid @RequestBody CreateTextDocRequest request) {
+        return Result.ok(knowledgeDocService.createMarkdownDoc(
+                request.getTitle(),
+                request.getContent(),
+                request.getCategoryId(),
+                request.getVisibility(),
+                request.getSecurityLvl(),
+                request.getChunkSize(),
+                request.getChunkOverlap(),
+                SecurityContextHelper.getCurrentUser()
+        ));
+    }
+
+    @Operation(summary = "批量删除有权限的知识库文档及其切片")
+    @PostMapping("/docs/batch-delete")
+    public Result<Map<String, Object>> batchDeleteDocs(@Valid @RequestBody BatchDeleteRequest request) {
+        return Result.ok(knowledgeDocService.batchDeleteDocs(request.getIds(), SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "RAG 检索与 ACL 权限模拟调试沙箱")
+    @PostMapping("/debug/search")
+    public Result<RagDebugSearchVO> debugSearch(@Valid @RequestBody RagDebugSearchRequest request) {
+        return Result.ok(hybridRetriever.debugRetrieve(request, SecurityContextHelper.getCurrentUser()));
     }
 }

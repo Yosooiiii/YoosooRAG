@@ -34,8 +34,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -155,6 +158,97 @@ public class KnowledgeDocService {
                 String.format("上传文档《%s》(%s, %d chunks, visibility=%s)",
                         entity.getTitle(), fileType, savedChunks.size(), entity.getVisibility()));
         return entity;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public KnowledgeDoc createMarkdownDoc(String title,
+                                          String content,
+                                          Long categoryId,
+                                          String visibility,
+                                          String securityLvl,
+                                          Integer chunkSize,
+                                          Integer chunkOverlap,
+                                          LoginUser uploader) {
+        if (!StringUtils.hasText(title)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "文档标题不能为空");
+        }
+        if (!StringUtils.hasText(content)) {
+            throw new BusinessException(ErrorCode.RAG_DOC_PARSE_FAILED, "文档正文内容不能为空");
+        }
+
+        String docTitle = title.trim();
+        String fullText = content.trim();
+        String fileName = docTitle.endsWith(".md") ? docTitle : docTitle + ".md";
+        long fileSize = fullText.getBytes(StandardCharsets.UTF_8).length;
+
+        Long effectiveCategoryId = categoryId != null ? categoryId : 1L;
+        int defaultSize = sysConfigService.getInt("rag.chunk_size", properties.getAi().getChunkSize());
+        int defaultOverlap = sysConfigService.getInt("rag.chunk_overlap", properties.getAi().getChunkOverlap());
+        int effectiveChunkSize = (chunkSize != null && chunkSize >= 50) ? chunkSize : defaultSize;
+        int effectiveChunkOverlap = (chunkOverlap != null && chunkOverlap >= 0) ? chunkOverlap : defaultOverlap;
+
+        List<String> slices = textChunker.split(fullText, effectiveChunkSize, effectiveChunkOverlap);
+        LocalDateTime now = LocalDateTime.now();
+
+        KnowledgeDoc entity = new KnowledgeDoc();
+        entity.setCategoryId(effectiveCategoryId);
+        entity.setTitle(docTitle);
+        entity.setFileName(fileName);
+        entity.setFileType("md");
+        entity.setFileSize(fileSize);
+        entity.setDeptId(uploader.getDeptId());
+        entity.setVisibility(StringUtils.hasText(visibility) ? visibility.trim().toUpperCase() : "PUBLIC");
+        entity.setSecurityLvl(StringUtils.hasText(securityLvl) ? securityLvl.trim().toUpperCase() : "INTERNAL");
+        entity.setChunkSize(effectiveChunkSize);
+        entity.setChunkOverlap(effectiveChunkOverlap);
+        entity.setChunkCount(slices.size());
+        entity.setStatus("READY");
+        entity.setContentPreview(fullText.length() > 800 ? fullText.substring(0, 800) : fullText);
+        entity.setFullContent(fullText);
+        entity.setUploaderId(uploader.getUserId());
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        knowledgeDocMapper.insert(entity);
+
+        List<KbChunk> savedChunks = persistChunks(entity, slices, now);
+        indexChunksToVectorStore(entity, savedChunks);
+
+        auditLogService.record(uploader, "RAG", "CREATE_TEXT_DOC", String.valueOf(entity.getId()),
+                String.format("在线创建 Markdown 文档《%s》(%d chunks, visibility=%s)",
+                        entity.getTitle(), savedChunks.size(), entity.getVisibility()));
+        return entity;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> batchDeleteDocs(List<Long> ids, LoginUser user) {
+        List<Long> uniqueIds = ids == null ? List.of() : ids.stream().filter(Objects::nonNull).distinct().toList();
+        if (uniqueIds.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "待删除文档ID列表不能为空");
+        }
+
+        List<KnowledgeDoc> docs = knowledgeDocMapper.selectBatchIds(uniqueIds);
+        List<KnowledgeDoc> authorizedDocs = docs.stream()
+                .filter(doc -> user.isAdmin() || user.getUserId().equals(doc.getUploaderId()))
+                .toList();
+
+        if (!docs.isEmpty() && authorizedDocs.isEmpty()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅管理员或文档上传者可删除所选文档");
+        }
+
+        List<Long> deletedIds = authorizedDocs.stream().map(KnowledgeDoc::getId).toList();
+        if (!deletedIds.isEmpty()) {
+            chunkMapper.delete(new LambdaQueryWrapper<KbChunk>().in(KbChunk::getDocId, deletedIds));
+            knowledgeDocMapper.delete(new LambdaQueryWrapper<KnowledgeDoc>().in(KnowledgeDoc::getId, deletedIds));
+            auditLogService.record(user, "RAG", "BATCH_DELETE_DOCS",
+                    deletedIds.stream().map(String::valueOf).collect(Collectors.joining(",")),
+                    String.format("批量删除 %d 篇知识库文档及其切片", deletedIds.size()));
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("deletedCount", deletedIds.size());
+        result.put("skippedCount", uniqueIds.size() - deletedIds.size());
+        result.put("deletedIds", deletedIds);
+        return result;
     }
 
     public List<KnowledgeDoc> listAccessibleDocs(LoginUser user) {

@@ -1,6 +1,7 @@
 package com.yosoo.rag.module.rag.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yosoo.rag.common.api.ErrorCode;
@@ -9,8 +10,10 @@ import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.module.rag.dto.*;
 import com.yosoo.rag.module.rag.entity.RagMessage;
+import com.yosoo.rag.module.rag.entity.RagPromptTemplate;
 import com.yosoo.rag.module.rag.entity.RagSession;
 import com.yosoo.rag.module.rag.mapper.RagMessageMapper;
+import com.yosoo.rag.module.rag.mapper.RagPromptTemplateMapper;
 import com.yosoo.rag.module.rag.mapper.RagSessionMapper;
 import com.yosoo.rag.module.rag.pipeline.HybridRetriever;
 import com.yosoo.rag.module.system.service.SysConfigService;
@@ -30,6 +33,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
@@ -49,9 +53,12 @@ public class RagChatService {
             "成都", "武汉", "西安", "潍坊", "苏州", "重庆", "天津", "厦门", "长沙", "郑州", "合肥", "宁波"
     );
 
+    private static final DateTimeFormatter EXPORT_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
     private final HybridRetriever hybridRetriever;
     private final RagSessionMapper sessionMapper;
     private final RagMessageMapper messageMapper;
+    private final RagPromptTemplateMapper promptTemplateMapper;
     private final SysConfigService sysConfigService;
     private final YosooProperties properties;
     private final ObjectProvider<ChatClient.Builder> chatClientBuilderProvider;
@@ -110,16 +117,170 @@ public class RagChatService {
         List<RagMessage> messages = messageMapper.selectList(new LambdaQueryWrapper<RagMessage>()
                 .eq(RagMessage::getSessionId, sessionId)
                 .orderByAsc(RagMessage::getId));
-        return messages.stream()
-                .map(m -> RagMessageVO.builder()
-                        .id(m.getId())
-                        .sessionId(m.getSessionId())
-                        .role(m.getRole())
-                        .content(m.getContent())
-                        .citations(parseCitations(m.getCitationsJson()))
-                        .createdAt(m.getCreatedAt())
-                        .build())
-                .toList();
+        return messages.stream().map(this::toMessageVO).toList();
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public RagMessageVO updateMessageFeedback(Long messageId, String rawFeedback, LoginUser user) {
+        RagMessage msg = messageMapper.selectById(messageId);
+        if (msg == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "消息记录不存在");
+        }
+        requireOwnedSession(msg.getSessionId(), user);
+
+        String normalized = StringUtils.hasText(rawFeedback) ? rawFeedback.trim().toUpperCase() : null;
+        if (normalized != null && !"UP".equals(normalized) && !"DOWN".equals(normalized)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "反馈值仅支持 UP、DOWN 或空值");
+        }
+        messageMapper.update(null, new LambdaUpdateWrapper<RagMessage>()
+                .eq(RagMessage::getId, messageId)
+                .set(RagMessage::getFeedback, normalized));
+        msg.setFeedback(normalized);
+        return toMessageVO(msg);
+    }
+
+    public SessionExportResult exportSessionMarkdown(Long sessionId, LoginUser user) {
+        RagSession session = requireOwnedSession(sessionId, user);
+        List<RagMessage> messages = messageMapper.selectList(new LambdaQueryWrapper<RagMessage>()
+                .eq(RagMessage::getSessionId, sessionId)
+                .orderByAsc(RagMessage::getId));
+
+        StringBuilder md = new StringBuilder();
+        md.append("# ").append(session.getTitle()).append("\n\n");
+        md.append("- 会话 ID: `").append(session.getId()).append("`\n");
+        if (session.getCreatedAt() != null) {
+            md.append("- 创建时间: ").append(session.getCreatedAt().format(EXPORT_TIME_FMT)).append("\n");
+        }
+        md.append("- 导出时间: ").append(LocalDateTime.now().format(EXPORT_TIME_FMT)).append("\n\n---\n\n");
+
+        for (RagMessage msg : messages) {
+            String roleLabel = "assistant".equalsIgnoreCase(msg.getRole()) ? "AI 助手" : "用户";
+            String ts = msg.getCreatedAt() != null ? msg.getCreatedAt().format(EXPORT_TIME_FMT) : "";
+            md.append("### ").append(roleLabel);
+            if (!ts.isEmpty()) {
+                md.append(" (").append(ts).append(")");
+            }
+            md.append("\n\n").append(msg.getContent() != null ? msg.getContent() : "").append("\n\n");
+
+            if (StringUtils.hasText(msg.getFeedback())) {
+                md.append("> 反馈: ").append(msg.getFeedback()).append("\n\n");
+            }
+            List<RagCitation> citations = parseCitations(msg.getCitationsJson());
+            if (!citations.isEmpty()) {
+                md.append("**引用来源：**\n");
+                for (RagCitation c : citations) {
+                    md.append("- 《").append(c.getTitle()).append("》");
+                    if (c.getScore() != null) {
+                        md.append(String.format("（相关度 %.2f）", c.getScore()));
+                    }
+                    md.append("\n");
+                }
+                md.append("\n");
+            }
+            md.append("---\n\n");
+        }
+
+        String safeTitle = session.getTitle().replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
+        if (safeTitle.length() > 40) {
+            safeTitle = safeTitle.substring(0, 40);
+        }
+        String fileName = (StringUtils.hasText(safeTitle) ? safeTitle : "session-" + sessionId) + ".md";
+        return new SessionExportResult(fileName, md.toString());
+    }
+
+    public List<RagPromptTemplate> listPromptTemplates(String category) {
+        LambdaQueryWrapper<RagPromptTemplate> wrapper = new LambdaQueryWrapper<RagPromptTemplate>()
+                .orderByDesc(RagPromptTemplate::getUsageCount)
+                .orderByAsc(RagPromptTemplate::getId);
+        if (StringUtils.hasText(category) && !"ALL".equalsIgnoreCase(category.trim())) {
+            wrapper.eq(RagPromptTemplate::getCategory, category.trim().toUpperCase());
+        }
+        return promptTemplateMapper.selectList(wrapper);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public RagPromptTemplate createPromptTemplate(PromptTemplateRequest req, LoginUser user) {
+        RagPromptTemplate tpl = new RagPromptTemplate();
+        tpl.setName(req.getName().trim());
+        tpl.setCategory(StringUtils.hasText(req.getCategory()) ? req.getCategory().trim().toUpperCase() : "POLICY");
+        tpl.setDescription(req.getDescription() != null ? req.getDescription().trim() : null);
+        tpl.setPromptTemplate(req.getPromptTemplate().trim());
+        tpl.setIsSystem(false);
+        tpl.setUsageCount(0);
+        tpl.setCreatorId(user.getUserId());
+        tpl.setCreatedAt(LocalDateTime.now());
+        promptTemplateMapper.insert(tpl);
+        return tpl;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public RagPromptTemplate updatePromptTemplate(Long id, PromptTemplateRequest req, LoginUser user) {
+        RagPromptTemplate tpl = promptTemplateMapper.selectById(id);
+        if (tpl == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "提示词模板不存在");
+        }
+        if (Boolean.TRUE.equals(tpl.getIsSystem()) && !user.isAdmin()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "系统预设模板仅管理员可修改");
+        }
+        if (!user.isAdmin() && !user.getUserId().equals(tpl.getCreatorId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权修改他人创建的提示词模板");
+        }
+        if (StringUtils.hasText(req.getName())) {
+            tpl.setName(req.getName().trim());
+        }
+        if (StringUtils.hasText(req.getCategory())) {
+            tpl.setCategory(req.getCategory().trim().toUpperCase());
+        }
+        if (req.getDescription() != null) {
+            tpl.setDescription(req.getDescription().trim());
+        }
+        if (StringUtils.hasText(req.getPromptTemplate())) {
+            tpl.setPromptTemplate(req.getPromptTemplate().trim());
+        }
+        promptTemplateMapper.updateById(tpl);
+        return tpl;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deletePromptTemplate(Long id, LoginUser user) {
+        RagPromptTemplate tpl = promptTemplateMapper.selectById(id);
+        if (tpl == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "提示词模板不存在");
+        }
+        if (Boolean.TRUE.equals(tpl.getIsSystem()) && !user.isAdmin()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "系统预设模板仅管理员可删除");
+        }
+        if (!user.isAdmin() && !user.getUserId().equals(tpl.getCreatorId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权删除他人创建的提示词模板");
+        }
+        promptTemplateMapper.deleteById(id);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public RagPromptTemplate usePromptTemplate(Long id) {
+        RagPromptTemplate tpl = promptTemplateMapper.selectById(id);
+        if (tpl == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "提示词模板不存在");
+        }
+        int nextCount = (tpl.getUsageCount() != null ? tpl.getUsageCount() : 0) + 1;
+        tpl.setUsageCount(nextCount);
+        promptTemplateMapper.updateById(tpl);
+        return tpl;
+    }
+
+    private RagMessageVO toMessageVO(RagMessage m) {
+        return RagMessageVO.builder()
+                .id(m.getId())
+                .sessionId(m.getSessionId())
+                .role(m.getRole())
+                .content(m.getContent())
+                .citations(parseCitations(m.getCitationsJson()))
+                .feedback(m.getFeedback())
+                .createdAt(m.getCreatedAt())
+                .build();
+    }
+
+    public record SessionExportResult(String fileName, String markdown) {
     }
 
     public RagChatResponse chat(RagChatRequest request, LoginUser user) {

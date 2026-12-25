@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yosoo.rag.common.config.YosooProperties;
 import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.module.rag.dto.RagCitation;
+import com.yosoo.rag.module.rag.dto.RagDebugHitVO;
+import com.yosoo.rag.module.rag.dto.RagDebugSearchRequest;
+import com.yosoo.rag.module.rag.dto.RagDebugSearchVO;
 import com.yosoo.rag.module.rag.entity.KbChunk;
 import com.yosoo.rag.module.rag.entity.KnowledgeDoc;
 import com.yosoo.rag.module.rag.mapper.KbChunkMapper;
@@ -103,6 +106,130 @@ public class HybridRetriever {
                 .toList();
 
         return buildNormalizedCitations(fused, docMap, topK, true);
+    }
+
+    public RagDebugSearchVO debugRetrieve(RagDebugSearchRequest req, LoginUser caller) {
+        long startNanos = System.nanoTime();
+        String effectiveRole = caller.getRoleCode();
+        Long effectiveDeptId = caller.getDeptId();
+        if (caller.isAdmin()) {
+            if (StringUtils.hasText(req.getSimulateRole())) {
+                effectiveRole = req.getSimulateRole().trim().toUpperCase();
+            }
+            if (req.getSimulateDeptId() != null) {
+                effectiveDeptId = req.getSimulateDeptId();
+            }
+        }
+
+        LoginUser simulatedUser = LoginUser.builder()
+                .userId(caller.getUserId())
+                .username(caller.getUsername())
+                .nickname(caller.getNickname())
+                .roleCode(effectiveRole)
+                .deptId(effectiveDeptId)
+                .build();
+
+        if (!StringUtils.hasText(req.getQuery())) {
+            return RagDebugSearchVO.builder()
+                    .latencyMs(0L)
+                    .totalChunksScanned(0)
+                    .allowedChunks(0)
+                    .filteredOutCount(0)
+                    .simulatedRole(effectiveRole)
+                    .simulatedDeptId(effectiveDeptId)
+                    .results(List.of())
+                    .build();
+        }
+
+        int topK = (req.getTopK() != null && req.getTopK() > 0)
+                ? Math.min(req.getTopK(), 20)
+                : Math.max(1, sysConfigService.getInt("rag.top_k", properties.getAi().getTopK()));
+
+        LambdaQueryWrapper<KbChunk> wrapper = new LambdaQueryWrapper<>();
+        if (req.getCategoryId() != null) {
+            wrapper.eq(KbChunk::getCategoryId, req.getCategoryId());
+        }
+        List<KbChunk> rawChunks = chunkMapper.selectList(wrapper);
+        int totalChunksScanned = rawChunks.size();
+
+        Map<Long, KnowledgeDoc> docMap = docMapper.selectList(null).stream()
+                .filter(doc -> aclFilterBuilder.canAccess(doc, simulatedUser))
+                .collect(Collectors.toMap(KnowledgeDoc::getId, d -> d, (a, b) -> a));
+
+        List<KbChunk> accessibleChunks = rawChunks.stream()
+                .filter(chunk -> aclFilterBuilder.canAccessChunk(chunk, simulatedUser) && docMap.containsKey(chunk.getDocId()))
+                .toList();
+        int allowedChunks = accessibleChunks.size();
+        int filteredOutCount = totalChunksScanned - allowedChunks;
+
+        List<RagDebugHitVO> hits = List.of();
+        if (!accessibleChunks.isEmpty()) {
+            List<ScoredChunk> bm25Ranked = rankWithBm25(req.getQuery(), accessibleChunks, docMap);
+            List<Long> vectorRankedIds = queryVectorStore(req.getQuery(), simulatedUser, req.getCategoryId(), topK * 2, accessibleChunks);
+
+            List<ScoredChunk> finalRanked;
+            boolean isRrf;
+            if (vectorRankedIds.isEmpty()) {
+                finalRanked = bm25Ranked;
+                isRrf = false;
+            } else {
+                Map<Long, KbChunk> chunkById = accessibleChunks.stream()
+                        .collect(Collectors.toMap(KbChunk::getId, c -> c, (a, b) -> a));
+                Map<Long, Double> rrfScores = new HashMap<>();
+                for (int i = 0; i < bm25Ranked.size(); i++) {
+                    rrfScores.merge(bm25Ranked.get(i).chunk().getId(), 1.0 / (RRF_K + i + 1), Double::sum);
+                }
+                for (int i = 0; i < vectorRankedIds.size(); i++) {
+                    Long id = vectorRankedIds.get(i);
+                    if (chunkById.containsKey(id)) {
+                        rrfScores.merge(id, 1.0 / (RRF_K + i + 1), Double::sum);
+                    }
+                }
+                finalRanked = rrfScores.entrySet().stream()
+                        .map(e -> new ScoredChunk(chunkById.get(e.getKey()), e.getValue()))
+                        .sorted(Comparator.comparingDouble(ScoredChunk::score).reversed())
+                        .toList();
+                isRrf = true;
+            }
+
+            if (!finalRanked.isEmpty()) {
+                Set<String> queryTerms = new LinkedHashSet<>(tokenize(req.getQuery()));
+                double maxScore = finalRanked.getFirst().score();
+                int limit = Math.min(topK, finalRanked.size());
+                List<RagDebugHitVO> list = new ArrayList<>(limit);
+                for (int i = 0; i < limit; i++) {
+                    ScoredChunk sc = finalRanked.get(i);
+                    KbChunk chunk = sc.chunk();
+                    KnowledgeDoc doc = docMap.get(chunk.getDocId());
+                    if (doc == null) {
+                        continue;
+                    }
+                    String indexedText = doc.getTitle() + " " + chunk.getContent();
+                    list.add(RagDebugHitVO.builder()
+                            .chunkId(chunk.getId())
+                            .docId(doc.getId())
+                            .title(doc.getTitle())
+                            .visibility(doc.getVisibility())
+                            .deptId(chunk.getDeptId() != null ? chunk.getDeptId() : doc.getDeptId())
+                            .score(normalizeScore(sc.score(), maxScore, isRrf))
+                            .matchedTerms(extractMatchedTerms(queryTerms, indexedText))
+                            .snippet(chunk.getContent())
+                            .build());
+                }
+                hits = list;
+            }
+        }
+
+        long latencyMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+        return RagDebugSearchVO.builder()
+                .latencyMs(latencyMs)
+                .totalChunksScanned(totalChunksScanned)
+                .allowedChunks(allowedChunks)
+                .filteredOutCount(filteredOutCount)
+                .simulatedRole(effectiveRole)
+                .simulatedDeptId(effectiveDeptId)
+                .results(hits)
+                .build();
     }
 
     private List<ScoredChunk> rankWithBm25(String query, List<KbChunk> chunks, Map<Long, KnowledgeDoc> docMap) {
@@ -223,26 +350,50 @@ public class HybridRetriever {
             if (doc == null) {
                 continue;
             }
-            double normalized;
-            if (isRrf) {
-                normalized = maxScore > 0 ? Math.min(0.99, (sc.score() / maxScore) * 0.96) : 0.0;
-            } else {
-                double saturated = sc.score() / (sc.score() + 3.0);
-                double relative = maxScore > 0 ? sc.score() / maxScore : 0.0;
-                normalized = Math.min(0.99, saturated * 0.55 + relative * 0.44);
-            }
-            double rounded = Math.round(normalized * 10000.0) / 10000.0;
-
             results.add(RagCitation.builder()
                     .docId(doc.getId())
                     .chunkId(chunk.getId())
                     .title(doc.getTitle())
                     .visibility(doc.getVisibility())
                     .snippet(chunk.getContent())
-                    .score(rounded)
+                    .score(normalizeScore(sc.score(), maxScore, isRrf))
                     .build());
         }
         return results;
+    }
+
+    private double normalizeScore(double rawScore, double maxScore, boolean isRrf) {
+        double normalized;
+        if (isRrf) {
+            normalized = maxScore > 0 ? Math.min(0.99, (rawScore / maxScore) * 0.96) : 0.0;
+        } else {
+            double saturated = rawScore / (rawScore + 3.0);
+            double relative = maxScore > 0 ? rawScore / maxScore : 0.0;
+            normalized = Math.min(0.99, saturated * 0.55 + relative * 0.44);
+        }
+        return Math.round(normalized * 10000.0) / 10000.0;
+    }
+
+    private List<String> extractMatchedTerms(Set<String> queryTerms, String indexedText) {
+        if (queryTerms.isEmpty() || !StringUtils.hasText(indexedText)) {
+            return List.of();
+        }
+        Set<String> chunkTokens = new HashSet<>(tokenize(indexedText));
+        LinkedHashSet<String> strongMatches = new LinkedHashSet<>();
+        LinkedHashSet<String> fallbackMatches = new LinkedHashSet<>();
+        for (String term : queryTerms) {
+            if (!chunkTokens.contains(term) || term.length() <= 2) {
+                continue;
+            }
+            String surface = term.substring(2);
+            if (term.startsWith("w:") || term.startsWith("b:")) {
+                strongMatches.add(surface);
+            } else {
+                fallbackMatches.add(surface);
+            }
+        }
+        LinkedHashSet<String> chosen = strongMatches.isEmpty() ? fallbackMatches : strongMatches;
+        return chosen.stream().limit(12).toList();
     }
 
     private List<String> tokenize(String text) {

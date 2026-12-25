@@ -1,6 +1,10 @@
 <template>
   <t-layout class="ys-shell">
-    <t-aside :width="collapsed ? '64px' : '232px'" class="ys-aside">
+    <t-aside
+      :width="collapsed ? '64px' : '232px'"
+      :style="{ width: collapsed ? '64px' : '232px' }"
+      class="ys-aside"
+    >
       <div class="ys-brand" :class="{ collapsed }" @click="router.push('/dashboard')">
         <svg class="ys-logo-mark" width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
           <rect width="28" height="28" rx="7" fill="#0052d9" />
@@ -32,6 +36,10 @@
           <t-menu-item value="/chat">
             <template #icon><ChatMessageIcon /></template>
             AI 制度问答
+          </t-menu-item>
+          <t-menu-item value="/doc-studio">
+            <template #icon><FileEditIcon /></template>
+            AI 公文与合规
           </t-menu-item>
           <t-menu-item value="/approvals">
             <template #icon><TaskCheckedIcon /></template>
@@ -69,32 +77,155 @@
         </div>
 
         <div class="ys-header-right">
-          <t-tag variant="light-outline" theme="primary" size="small">
+          <button type="button" class="ys-cmd-trigger" @click="openCommandPalette">
+            <SearchIcon size="15px" />
+            <span class="ys-cmd-text">搜索 / 快捷指令</span>
+            <kbd class="ys-cmd-kbd">Ctrl K</kbd>
+          </button>
+
+          <t-badge :count="unreadCount" :max-count="99" size="small">
+            <t-button variant="text" shape="square" aria-label="消息通知" @click="openNotifyDrawer">
+              <template #icon><NotificationIcon /></template>
+            </t-button>
+          </t-badge>
+
+          <t-tag variant="light-outline" theme="primary" size="small" class="ys-role-tag">
             {{ roleLabel(authStore.user?.roleCode) }}
           </t-tag>
           <span class="ys-dept-label">{{ authStore.user?.deptName || '总部' }}</span>
 
           <t-button variant="text" class="ys-user-trigger" @click="openProfileDrawer">
             <template #icon><UserIcon /></template>
-            <span>{{ authStore.user?.nickname || authStore.user?.username }}</span>
+            <span class="ys-user-name">{{ authStore.user?.nickname || authStore.user?.username }}</span>
           </t-button>
 
           <t-button variant="text" theme="default" @click="handleLogout">
             <template #icon><LogoutIcon /></template>
-            退出
+            <span class="ys-logout-text">退出</span>
           </t-button>
         </div>
       </t-header>
 
-      <t-content class="ys-content" :class="{ 'ys-content-flush': route.path === '/chat' }">
+      <t-content class="ys-content" :class="{ 'ys-content-flush': route.path === '/chat' || route.path === '/doc-studio' }">
         <router-view />
       </t-content>
     </t-layout>
 
     <t-drawer
+      v-model:visible="notifyDrawerVisible"
+      header="站内消息通知"
+      size="420px"
+      :close-btn="true"
+      :footer="false"
+    >
+      <div class="notify-wrap">
+        <div class="notify-bar">
+          <t-radio-group v-model="notifyFilter" variant="default-filled" size="small" @change="loadNotifications">
+            <t-radio-button value="unread">未读 ({{ unreadCount }})</t-radio-button>
+            <t-radio-button value="all">全部通知</t-radio-button>
+          </t-radio-group>
+
+          <t-button
+            size="small"
+            variant="text"
+            theme="primary"
+            :disabled="unreadCount === 0"
+            :loading="markingAll"
+            @click="markAllNotificationsRead"
+          >
+            <template #icon><CheckDoubleIcon /></template>
+            全部已读
+          </t-button>
+        </div>
+
+        <t-skeleton v-if="loadingNotify" animation="flashed" :row-col="[{ height: '56px' }, { height: '56px' }, { height: '56px' }]" />
+
+        <div v-else-if="notifications.length > 0" class="notify-list">
+          <button
+            v-for="item in notifications"
+            :key="item.id"
+            type="button"
+            class="notify-item"
+            :class="{ unread: !item.isRead }"
+            @click="handleNotificationClick(item)"
+          >
+            <div class="notify-item-top">
+              <span class="notify-title">
+                <i v-if="!item.isRead" class="notify-dot" />
+                {{ item.title }}
+              </span>
+              <span class="mono notify-time">{{ formatDateTime(item.createdAt) }}</span>
+            </div>
+            <p class="notify-desc">{{ item.content }}</p>
+            <div class="notify-item-foot">
+              <t-tag size="small" variant="light" :theme="item.type?.includes('RISK') ? 'danger' : 'primary'">
+                {{ item.bizType || item.type || '系统消息' }}
+              </t-tag>
+              <span v-if="!item.isRead" class="notify-read-link" @click.stop="markSingleRead(item)">标为已读</span>
+            </div>
+          </button>
+        </div>
+
+        <div v-else class="ys-empty">
+          <div class="ys-empty-icon"><NotificationIcon size="20px" /></div>
+          <p class="ys-empty-title">{{ notifyFilter === 'unread' ? '暂无未读通知' : '暂无消息记录' }}</p>
+          <p class="ys-empty-desc">审批流转提醒、AI 高风险拦截预警和系统协同事件将自动推送至此处。</p>
+        </div>
+      </div>
+    </t-drawer>
+
+    <t-dialog
+      v-model:visible="cmdVisible"
+      :header="false"
+      :footer="false"
+      width="540px"
+      placement="top"
+      top="12vh"
+      class="ys-cmd-dialog"
+    >
+      <div class="cmd-panel">
+        <div class="cmd-input-row">
+          <SearchIcon size="18px" class="cmd-search-icon" />
+          <input
+            ref="cmdInputRef"
+            v-model="cmdQuery"
+            type="text"
+            class="cmd-input"
+            placeholder="输入页面名称或快捷操作（如：公文、审批、上传、审计）..."
+            @keydown.down.prevent="moveCmdSelection(1)"
+            @keydown.up.prevent="moveCmdSelection(-1)"
+            @keydown.enter.prevent="runSelectedCommand"
+            @keydown.esc.prevent="cmdVisible = false"
+          />
+          <kbd class="ys-cmd-kbd">ESC</kbd>
+        </div>
+
+        <div class="cmd-list">
+          <div v-if="filteredCommands.length === 0" class="cmd-empty">未匹配到对应功能或快捷指令</div>
+          <button
+            v-for="(cmd, idx) in filteredCommands"
+            :key="cmd.id"
+            type="button"
+            class="cmd-item"
+            :class="{ active: idx === cmdActiveIndex }"
+            @mouseenter="cmdActiveIndex = idx"
+            @click="executeCommand(cmd)"
+          >
+            <div class="cmd-item-left">
+              <span class="cmd-group-tag">{{ cmd.group }}</span>
+              <span class="cmd-label">{{ cmd.label }}</span>
+            </div>
+            <span class="cmd-hint">{{ cmd.desc }}</span>
+          </button>
+        </div>
+      </div>
+    </t-dialog>
+
+    <t-drawer
       v-model:visible="profileDrawerVisible"
       header="个人资料与安全"
       size="440px"
+      :close-btn="true"
       :footer="false"
     >
       <t-tabs v-model="profileTab">
@@ -146,36 +277,62 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin, type MenuValue } from 'tdesign-vue-next'
 import {
   AdjustmentIcon,
   BookOpenIcon,
   ChatMessageIcon,
+  CheckDoubleIcon,
   DashboardIcon,
+  FileEditIcon,
   HistoryIcon,
   LogoutIcon,
   MenuFoldIcon,
   MenuUnfoldIcon,
+  NotificationIcon,
+  SearchIcon,
   TaskCheckedIcon,
   UserIcon,
   UsergroupIcon
 } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
-import type { UserVO } from '@/types/api'
-import { roleLabel } from '@/utils/format'
+import type { SysNotification, UserVO } from '@/types/api'
+import { formatDateTime, roleLabel } from '@/utils/format'
+
+interface CommandItem {
+  id: string
+  group: string
+  label: string
+  desc: string
+  keywords: string
+  action: () => void
+}
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
-const collapsed = ref(false)
+const collapsed = ref(window.innerWidth < 1024)
 const profileDrawerVisible = ref(false)
 const profileTab = ref('profile')
 const savingProfile = ref(false)
 const savingPwd = ref(false)
+
+const notifyDrawerVisible = ref(false)
+const notifyFilter = ref<'unread' | 'all'>('unread')
+const loadingNotify = ref(false)
+const markingAll = ref(false)
+const unreadCount = ref(0)
+const notifications = ref<SysNotification[]>([])
+let unreadTimer: number | null = null
+
+const cmdVisible = ref(false)
+const cmdQuery = ref('')
+const cmdActiveIndex = ref(0)
+const cmdInputRef = ref<HTMLInputElement | null>(null)
 
 const profileForm = reactive({ nickname: '', email: '', phone: '' })
 const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
@@ -183,10 +340,145 @@ const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: ''
 const activePath = computed(() => route.path)
 const currentTitle = computed(() => String(route.meta.title || '工作台'))
 
+const allCommands: CommandItem[] = [
+  { id: 'act-doc', group: '快捷操作', label: '新建公文 / AI 起草', desc: '进入 AI 公文工作台创建新稿件', keywords: 'xinjian gongwen qicao draft doc studio', action: () => router.push('/doc-studio?new=1') },
+  { id: 'act-oa', group: '快捷操作', label: '发起 OA 审批', desc: '报销、请假、采购或合同用印审批', keywords: 'faqi shenpi approval expense leave purchase contract', action: () => router.push('/approvals?new=1') },
+  { id: 'act-upload', group: '快捷操作', label: '上传制度文档', desc: '上传 PDF/Word/Markdown 并切片入库', keywords: 'shangchuan zhidu upload knowledge kb', action: () => router.push('/knowledge?upload=1') },
+  { id: 'nav-dash', group: '页面跳转', label: '工作台', desc: '全局经营指标与高风险拦截总览', keywords: 'gongzuotai dashboard', action: () => router.push('/dashboard') },
+  { id: 'nav-kb', group: '页面跳转', label: '知识库中心', desc: '制度文档管理、在线建稿、Chunk Studio 与调试实验室', keywords: 'zhishiku knowledge rag chunk debug', action: () => router.push('/knowledge') },
+  { id: 'nav-chat', group: '页面跳转', label: 'AI 制度问答', desc: 'ACL 权限隔离多轮对话与 Prompt 模板库', keywords: 'wenda chat rag prompt', action: () => router.push('/chat') },
+  { id: 'nav-doc', group: '页面跳转', label: 'AI 公文与合规', desc: 'AI 起草通知制度、法务合规审查与一键入库', keywords: 'gongwen hegui doc studio review', action: () => router.push('/doc-studio') },
+  { id: 'nav-oa', group: '页面跳转', label: 'OA 审批中心', desc: '待办批量办理、流转时间轴与流程定义', keywords: 'shenpi oa flowable task', action: () => router.push('/approvals') },
+  { id: 'nav-org', group: '页面跳转', label: '组织与用户', desc: '部门架构、角色权限与成员管理', keywords: 'zuzhi yonghu org user dept', action: () => router.push('/admin/org') },
+  { id: 'nav-set', group: '页面跳转', label: 'AI 与制度配置', desc: 'RAG 参数、模型提示词与差旅合规阈值', keywords: 'peizhi settings config', action: () => router.push('/settings') },
+  { id: 'nav-audit', group: '页面跳转', label: '审计日志', desc: '全链路安全与操作留痕记录', keywords: 'shenji rizhi audit log', action: () => router.push('/admin/audit') }
+]
+
+const filteredCommands = computed(() => {
+  const q = cmdQuery.value.trim().toLowerCase()
+  if (!q) return allCommands
+  return allCommands.filter(
+    (c) =>
+      c.label.toLowerCase().includes(q) ||
+      c.desc.toLowerCase().includes(q) ||
+      c.keywords.toLowerCase().includes(q)
+  )
+})
+
+watch(cmdQuery, () => {
+  cmdActiveIndex.value = 0
+})
+
+function handleResize() {
+  collapsed.value = window.innerWidth < 1024
+}
+
+function handleGlobalKeydown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    if (cmdVisible.value) {
+      cmdVisible.value = false
+    } else {
+      openCommandPalette()
+    }
+  }
+}
+
+function openCommandPalette() {
+  cmdQuery.value = ''
+  cmdActiveIndex.value = 0
+  cmdVisible.value = true
+  nextTick(() => {
+    cmdInputRef.value?.focus()
+  })
+}
+
+function moveCmdSelection(delta: number) {
+  const len = filteredCommands.value.length
+  if (!len) return
+  cmdActiveIndex.value = (cmdActiveIndex.value + delta + len) % len
+}
+
+function runSelectedCommand() {
+  const item = filteredCommands.value[cmdActiveIndex.value]
+  if (item) executeCommand(item)
+}
+
+function executeCommand(item: CommandItem) {
+  cmdVisible.value = false
+  item.action()
+}
+
 function handleMenuChange(val: MenuValue) {
   const path = String(val)
   if (path && path !== route.path) {
     router.push(path)
+  }
+}
+
+async function fetchUnreadCount() {
+  try {
+    const { data } = await request.get<ApiResult<{ count: number }>>('/notifications/unread-count')
+    unreadCount.value = Number(data.data?.count ?? 0)
+  } catch {
+    // ignore transient poll errors
+  }
+}
+
+async function loadNotifications() {
+  loadingNotify.value = true
+  try {
+    const { data } = await request.get<ApiResult<SysNotification[]>>('/notifications', {
+      params: { unreadOnly: notifyFilter.value === 'unread' }
+    })
+    notifications.value = data.data || []
+  } finally {
+    loadingNotify.value = false
+  }
+}
+
+async function openNotifyDrawer() {
+  notifyDrawerVisible.value = true
+  await Promise.all([fetchUnreadCount(), loadNotifications()])
+}
+
+async function markSingleRead(item: SysNotification) {
+  if (item.isRead) return
+  await request.post(`/notifications/${item.id}/read`)
+  item.isRead = true
+  unreadCount.value = Math.max(0, unreadCount.value - 1)
+  if (notifyFilter.value === 'unread') {
+    notifications.value = notifications.value.filter((n) => n.id !== item.id)
+  }
+}
+
+async function markAllNotificationsRead() {
+  markingAll.value = true
+  try {
+    await request.post('/notifications/read-all')
+    unreadCount.value = 0
+    notifications.value.forEach((n) => (n.isRead = true))
+    if (notifyFilter.value === 'unread') {
+      notifications.value = []
+    }
+    MessagePlugin.success('已全部标为已读')
+  } finally {
+    markingAll.value = false
+  }
+}
+
+async function handleNotificationClick(item: SysNotification) {
+  if (!item.isRead) {
+    await markSingleRead(item)
+  }
+  notifyDrawerVisible.value = false
+  const biz = (item.bizType || item.type || '').toUpperCase()
+  if (biz.includes('APPROVAL') || biz.includes('OA') || biz.includes('EXPENSE') || biz.includes('LEAVE') || biz.includes('PURCHASE') || biz.includes('CONTRACT')) {
+    router.push(item.bizId ? `/approvals?orderId=${item.bizId}` : '/approvals')
+  } else if (biz.includes('DOC')) {
+    router.push('/doc-studio')
+  } else if (biz.includes('KB') || biz.includes('RAG')) {
+    router.push('/knowledge')
   }
 }
 
@@ -256,16 +548,38 @@ function handleLogout() {
   authStore.logout()
   router.push('/login')
 }
+
+onMounted(() => {
+  handleResize()
+  window.addEventListener('resize', handleResize)
+  window.addEventListener('keydown', handleGlobalKeydown)
+  fetchUnreadCount()
+  unreadTimer = window.setInterval(fetchUnreadCount, 30000)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleResize)
+  window.removeEventListener('keydown', handleGlobalKeydown)
+  if (unreadTimer !== null) {
+    window.clearInterval(unreadTimer)
+    unreadTimer = null
+  }
+})
 </script>
 
 <style scoped>
 .ys-shell {
+  display: flex;
+  width: 100vw;
   height: 100vh;
   overflow: hidden;
   background: var(--ys-bg-canvas);
 }
 
 .ys-aside {
+  flex: 0 0 auto;
+  flex-shrink: 0 !important;
+  min-width: 64px;
   background: var(--ys-bg-rail);
   border-right: 1px solid var(--ys-border);
   display: flex;
@@ -322,8 +636,11 @@ function handleLogout() {
 }
 
 .ys-main-wrap {
-  min-width: 0;
+  flex: 1 1 0%;
+  min-width: 0 !important;
+  width: 0;
   height: 100vh;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -336,6 +653,7 @@ function handleLogout() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   flex-shrink: 0;
 }
 
@@ -344,6 +662,7 @@ function handleLogout() {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .ys-page-title {
@@ -353,22 +672,51 @@ function handleLogout() {
   color: var(--ys-ink-primary);
   letter-spacing: -0.01em;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .ys-header-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
+}
+
+.ys-cmd-trigger {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--ys-radius-control);
+  border: 1px solid var(--ys-border);
+  background: var(--ys-bg-subtle);
+  color: var(--ys-ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color var(--ys-transition), background-color var(--ys-transition);
+}
+
+.ys-cmd-trigger:hover {
+  border-color: var(--ys-border-strong);
+  background: #ffffff;
+  color: var(--ys-ink-primary);
+}
+
+.ys-cmd-kbd {
+  font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--ys-border-strong);
+  background: #ffffff;
+  color: var(--ys-ink-muted);
 }
 
 .ys-dept-label {
   font-size: 13px;
   color: var(--ys-ink-secondary);
   white-space: nowrap;
-  max-width: 180px;
+  max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -379,7 +727,9 @@ function handleLogout() {
 
 .ys-content {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 20px;
 }
 
@@ -392,9 +742,216 @@ function handleLogout() {
   padding-top: 16px;
 }
 
-@media (max-width: 768px) {
+.notify-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.notify-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notify-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notify-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  background: var(--ys-bg-surface);
+  padding: 12px 14px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color var(--ys-transition), background-color var(--ys-transition);
+}
+
+.notify-item:hover {
+  border-color: var(--ys-brand);
+  background: var(--ys-bg-subtle);
+}
+
+.notify-item.unread {
+  background: var(--ys-brand-soft);
+  border-color: #c6dcff;
+}
+
+.notify-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notify-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ys-ink-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.notify-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ys-brand);
+  flex-shrink: 0;
+}
+
+.notify-time {
+  font-size: 11.5px;
+  color: var(--ys-ink-muted);
+  flex-shrink: 0;
+}
+
+.notify-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ys-ink-secondary);
+  line-height: 1.55;
+}
+
+.notify-item-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.notify-read-link {
+  font-size: 12px;
+  color: var(--ys-brand);
+}
+
+.cmd-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cmd-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--ys-border-strong);
+  border-radius: 8px;
+  background: var(--ys-bg-subtle);
+}
+
+.cmd-search-icon {
+  color: var(--ys-ink-muted);
+  flex-shrink: 0;
+}
+
+.cmd-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  color: var(--ys-ink-primary);
+}
+
+.cmd-list {
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmd-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  padding: 9px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.cmd-item.active {
+  background: var(--ys-brand-soft);
+}
+
+.cmd-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cmd-group-tag {
+  font-size: 11px;
+  color: var(--ys-ink-muted);
+  background: var(--ys-bg-subtle);
+  border: 1px solid var(--ys-border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+}
+
+.cmd-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ys-ink-primary);
+  white-space: nowrap;
+}
+
+.cmd-hint {
+  font-size: 12px;
+  color: var(--ys-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-empty {
+  padding: 24px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ys-ink-muted);
+}
+
+@media (max-width: 1080px) {
   .ys-dept-label {
     display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .ys-content-flush {
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 900px) {
+  .ys-header {
+    padding: 0 12px;
+  }
+  .ys-cmd-text,
+  .ys-cmd-kbd,
+  .ys-role-tag,
+  .ys-logout-text {
+    display: none;
+  }
+  .ys-cmd-trigger {
+    padding: 0 8px;
   }
   .ys-content {
     padding: 12px;

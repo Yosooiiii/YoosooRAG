@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:flowable="http://flowable.org/bpmn"
+             targetNamespace="http://yosoo.com/oa/processes">
+    <process id="contractApprovalProcess" name="合同评审与用印审批流（含AI法务风控预审）" isExecutable="true">
+        <startEvent id="startEvent" name="发起合同用印"/>
+        <sequenceFlow id="f1" sourceRef="startEvent" targetRef="aiComplianceAuditTask"/>
+        <serviceTask id="aiComplianceAuditTask" name="AI 合同条款风控预审" flowable:delegateExpression="${aiComplianceAuditDelegate}"/>
+        <sequenceFlow id="f2" sourceRef="aiComplianceAuditTask" targetRef="deptManagerApproveTask"/>
+        <userTask id="deptManagerApproveTask" name="业务部门经理初审" flowable:candidateGroups="MANAGER,ADMIN"/>
+        <sequenceFlow id="f3" sourceRef="deptManagerApproveTask" targetRef="mgrGw"/>
+        <exclusiveGateway id="mgrGw" name="经理决定"/>
+        <sequenceFlow id="f4" sourceRef="mgrGw" targetRef="endRejected">
+            <conditionExpression xsi:type="tFormalExpression">${!approved}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="f5" sourceRef="mgrGw" targetRef="financeApproveTask">
+            <conditionExpression xsi:type="tFormalExpression">${approved}</conditionExpression>
+        </sequenceFlow>
+        <userTask id="financeApproveTask" name="财务部款项复核" flowable:candidateGroups="FINANCE,ADMIN"/>
+        <sequenceFlow id="f6" sourceRef="financeApproveTask" targetRef="finGw"/>
+        <exclusiveGateway id="finGw" name="财务决定"/>
+        <sequenceFlow id="f7" sourceRef="finGw" targetRef="endRejected">
+            <conditionExpression xsi:type="tFormalExpression">${!approved}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="f8" sourceRef="finGw" targetRef="adminSealTask">
+            <conditionExpression xsi:type="tFormalExpression">${approved}</conditionExpression>
+        </sequenceFlow>
+        <userTask id="adminSealTask" name="综合管理部终审用印" flowable:candidateGroups="ADMIN"/>
+        <sequenceFlow id="f9" sourceRef="adminSealTask" targetRef="sealGw"/>
+        <exclusiveGateway id="sealGw" name="用印终审"/>
+        <sequenceFlow id="f10" sourceRef="sealGw" targetRef="endApproved">
+            <conditionExpression xsi:type="tFormalExpression">${approved}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="f11" sourceRef="sealGw" targetRef="endRejected">
+            <conditionExpression xsi:type="tFormalExpression">${!approved}</conditionExpression>
+        </sequenceFlow>
+        <endEvent id="endApproved" name="审批通过准予用印"/>
+        <endEvent id="endRejected" name="合同驳回"/>
+    </process>
+</definitions>

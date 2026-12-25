@@ -6,10 +6,22 @@
           <t-tab-panel value="todo" :label="`待我审批 (${todoTasks.length})`" />
           <t-tab-panel value="mine" label="我发起的" />
           <t-tab-panel value="all" label="全部单据" />
+          <t-tab-panel value="processes" :label="`流程定义 (${processes.length})`" />
         </t-tabs>
 
         <div class="ys-toolbar-group">
-          <t-button variant="outline" :loading="exporting" @click="exportCsv">
+          <t-popconfirm
+            v-if="activeTab === 'todo' && selectedOrderIds.length > 0"
+            :content="`确认批量同意选中的 ${selectedOrderIds.length} 项待办任务？`"
+            @confirm="batchApproveSelected"
+          >
+            <t-button theme="success" :loading="batchApproving">
+              <template #icon><CheckCircleIcon /></template>
+              批量同意 ({{ selectedOrderIds.length }})
+            </t-button>
+          </t-popconfirm>
+
+          <t-button v-if="activeTab !== 'processes'" variant="outline" :loading="exporting" @click="exportCsv">
             <template #icon><DownloadIcon /></template>
             导出 CSV
           </t-button>
@@ -20,105 +32,166 @@
         </div>
       </div>
 
-      <div v-if="activeTab !== 'todo'" class="filter-bar">
-        <t-select v-model="filters.bizType" clearable placeholder="业务类型" style="width: 132px" @change="loadOrders">
-          <t-option value="EXPENSE" label="差旅报销" />
-          <t-option value="LEAVE" label="考勤请假" />
-          <t-option value="PURCHASE" label="物资采购" />
-        </t-select>
-        <t-select v-model="filters.status" clearable placeholder="审批状态" style="width: 132px" @change="loadOrders">
-          <t-option value="PENDING" label="审批中" />
-          <t-option value="APPROVED" label="已通过" />
-          <t-option value="REJECTED" label="已驳回" />
-          <t-option value="WITHDRAWN" label="已撤回" />
-        </t-select>
-        <t-select v-model="filters.riskLevel" clearable placeholder="AI 风险" style="width: 124px" @change="loadOrders">
-          <t-option value="HIGH" label="高风险" />
-          <t-option value="MEDIUM" label="中风险" />
-          <t-option value="LOW" label="低风险" />
-        </t-select>
-        <t-input
-          v-model="filters.keyword"
-          clearable
-          placeholder="搜索单号、标题或事由..."
-          style="width: 240px"
-          @enter="loadOrders"
-          @clear="loadOrders"
-        >
-          <template #prefix-icon><SearchIcon /></template>
-        </t-input>
-        <t-button variant="outline" @click="loadCurrent">
-          <template #icon><RefreshIcon /></template>
-          刷新
-        </t-button>
-      </div>
+      <template v-if="activeTab === 'processes'">
+        <div class="ys-toolbar filter-bar">
+          <span class="proc-desc">已部署至 Flowable 7 引擎的企业审批 BPMN 2.0 流程定义与实时运行态实例统计</span>
+          <t-button variant="outline" :loading="loadingProcesses" @click="loadProcesses">
+            <template #icon><RefreshIcon /></template>
+            刷新定义
+          </t-button>
+        </div>
 
-      <t-skeleton v-if="loading && displayRows.length === 0" animation="flashed" :row-col="[{ height: '42px' }, { height: '42px' }, { height: '42px' }]" />
+        <t-skeleton v-if="loadingProcesses && processes.length === 0" animation="flashed" :row-col="[{ height: '42px' }, { height: '42px' }, { height: '42px' }]" />
 
-      <t-table
-        v-else-if="displayRows.length > 0"
-        row-key="id"
-        :data="displayRows"
-        :columns="tableColumns"
-        :loading="loading"
-        hover
-        size="medium"
-        @row-click="onRowClick"
-      >
-        <template #orderNo="{ row }">
-          <span class="mono">{{ row.orderNo }}</span>
+        <div v-else-if="processes.length > 0" class="ys-table-wrap">
+          <t-table
+            row-key="id"
+            :data="processes"
+            :columns="processColumns"
+            :loading="loadingProcesses"
+            hover
+            size="medium"
+          >
+            <template #key="{ row }">
+              <span class="mono">{{ row.key }}</span>
+            </template>
+            <template #version="{ row }">
+              <t-tag size="small" variant="light" theme="primary" class="tabular-nums">v{{ row.version }}</t-tag>
+            </template>
+            <template #activeInstances="{ row }">
+              <span class="tabular-nums">{{ row.activeInstances ?? row.activeInstanceCount ?? 0 }}</span>
+            </template>
+            <template #deploymentId="{ row }">
+              <span class="mono time-cell">{{ row.deploymentId || '-' }}</span>
+            </template>
+          </t-table>
+        </div>
+
+        <div v-else class="ys-empty">
+          <div class="ys-empty-icon"><TaskCheckedIcon size="20px" /></div>
+          <p class="ys-empty-title">暂无已部署的流程定义</p>
+        </div>
+      </template>
+
+      <template v-else>
+        <div v-if="activeTab !== 'todo'" class="filter-bar">
+          <t-select v-model="filters.bizType" clearable placeholder="业务类型" style="width: 132px" @change="loadOrders">
+            <t-option value="EXPENSE" label="差旅报销" />
+            <t-option value="LEAVE" label="考勤请假" />
+            <t-option value="PURCHASE" label="物资采购" />
+            <t-option value="CONTRACT" label="合同用印" />
+          </t-select>
+          <t-select v-model="filters.status" clearable placeholder="审批状态" style="width: 132px" @change="loadOrders">
+            <t-option value="PENDING" label="审批中" />
+            <t-option value="APPROVED" label="已通过" />
+            <t-option value="REJECTED" label="已驳回" />
+            <t-option value="WITHDRAWN" label="已撤回" />
+          </t-select>
+          <t-select v-model="filters.riskLevel" clearable placeholder="AI 风险" style="width: 124px" @change="loadOrders">
+            <t-option value="HIGH" label="高风险" />
+            <t-option value="MEDIUM" label="中风险" />
+            <t-option value="LOW" label="低风险" />
+          </t-select>
+          <t-input
+            v-model="filters.keyword"
+            clearable
+            placeholder="搜索单号、标题或事由..."
+            style="width: 240px"
+            @enter="loadOrders"
+            @clear="loadOrders"
+          >
+            <template #prefix-icon><SearchIcon /></template>
+          </t-input>
+          <t-button variant="outline" @click="loadCurrent">
+            <template #icon><RefreshIcon /></template>
+            刷新
+          </t-button>
+        </div>
+
+        <t-skeleton v-if="loading && displayRows.length === 0" animation="flashed" :row-col="[{ height: '42px' }, { height: '42px' }, { height: '42px' }]" />
+
+        <template v-else-if="displayRows.length > 0">
+          <div class="ys-table-wrap">
+            <t-table
+              row-key="id"
+              :data="pagedRows"
+              :columns="activeColumns"
+              :loading="loading"
+              :selected-row-keys="selectedOrderIds"
+              hover
+              size="medium"
+              @select-change="onSelectChange"
+              @row-click="onRowClick"
+            >
+              <template #orderNo="{ row }">
+                <span class="mono">{{ row.orderNo }}</span>
+              </template>
+
+              <template #bizType="{ row }">
+                <t-tag size="small" variant="light">{{ bizTypeLabel(row.bizType) }}</t-tag>
+              </template>
+
+              <template #amount="{ row }">
+                <span class="tabular-nums">{{ row.bizType === 'LEAVE' ? `${row.days || 1} 天` : formatMoney(row.amount) }}</span>
+              </template>
+
+              <template #aiRiskLevel="{ row }">
+                <span class="ys-risk-pill" :class="riskMeta(row.aiRiskLevel).cls">
+                  <span class="dot" />{{ riskMeta(row.aiRiskLevel).label }}
+                </span>
+              </template>
+
+              <template #status="{ row }">
+                <t-tag size="small" variant="light" :theme="orderStatusMeta(row.status).theme">
+                  {{ orderStatusMeta(row.status).label }}
+                </t-tag>
+              </template>
+
+              <template #createdAt="{ row }">
+                <span class="mono time-cell">{{ formatDateTime(row.createdAt) }}</span>
+              </template>
+
+              <template #op="{ row }">
+                <t-link theme="primary" hover="color" @click.stop="openDetail(row)">
+                  {{ findTaskForOrder(row.id) ? '立即办理' : '查看详情' }}
+                </t-link>
+              </template>
+            </t-table>
+          </div>
+
+          <div class="ys-pagination-bar">
+            <t-pagination
+              v-model="pagination.current"
+              v-model:page-size="pagination.pageSize"
+              :total="displayRows.length"
+              :page-size-options="[10, 20, 50]"
+              size="small"
+              show-jumper
+            />
+          </div>
         </template>
 
-        <template #bizType="{ row }">
-          <t-tag size="small" variant="light">{{ bizTypeLabel(row.bizType) }}</t-tag>
-        </template>
-
-        <template #amount="{ row }">
-          <span class="tabular-nums">{{ row.bizType === 'LEAVE' ? `${row.days || 1} 天` : formatMoney(row.amount) }}</span>
-        </template>
-
-        <template #aiRiskLevel="{ row }">
-          <span class="ys-risk-pill" :class="riskMeta(row.aiRiskLevel).cls">
-            <span class="dot" />{{ riskMeta(row.aiRiskLevel).label }}
-          </span>
-        </template>
-
-        <template #status="{ row }">
-          <t-tag size="small" variant="light" :theme="orderStatusMeta(row.status).theme">
-            {{ orderStatusMeta(row.status).label }}
-          </t-tag>
-        </template>
-
-        <template #createdAt="{ row }">
-          <span class="mono time-cell">{{ formatDateTime(row.createdAt) }}</span>
-        </template>
-
-        <template #op="{ row }">
-          <t-link theme="primary" hover="color" @click.stop="openDetail(row)">
-            {{ findTaskForOrder(row.id) ? '立即办理' : '查看详情' }}
-          </t-link>
-        </template>
-      </t-table>
-
-      <div v-else class="ys-empty">
-        <div class="ys-empty-icon"><TaskCheckedIcon size="20px" /></div>
-        <p class="ys-empty-title">{{ activeTab === 'todo' ? '当前暂无待您审批的任务' : '暂无符合条件的审批单据' }}</p>
-        <p class="ys-empty-desc">
-          {{ activeTab === 'todo'
-            ? '当员工发起报销、请假或采购审批流转至您所在角色节点时，待办任务将自动出现并附带 AI 预审报告。'
-            : '点击右上角「发起审批」创建差旅报销、请假或物资采购单据，系统将自动执行 Flowable 流程与 AI 制度预审。' }}
-        </p>
-        <t-button theme="primary" size="small" @click="openNewDrawer">发起新审批</t-button>
-      </div>
+        <div v-else class="ys-empty">
+          <div class="ys-empty-icon"><TaskCheckedIcon size="20px" /></div>
+          <p class="ys-empty-title">{{ activeTab === 'todo' ? '当前暂无待您审批的任务' : '暂无符合条件的审批单据' }}</p>
+          <p class="ys-empty-desc">
+            {{ activeTab === 'todo'
+              ? '当员工发起报销、请假、采购或合同用印审批流转至您所在角色节点时，待办任务将自动出现并附带 AI 预审报告。'
+              : '点击右上角「发起审批」创建差旅报销、请假、采购或合同用印单据，系统将自动执行 Flowable 流程与 AI 制度预审。' }}
+          </p>
+          <t-button theme="primary" size="small" @click="openNewDrawer">发起新审批</t-button>
+        </div>
+      </template>
     </section>
 
-    <t-drawer v-model:visible="newDrawerVisible" header="发起 OA 审批单" size="500px">
+    <t-drawer v-model:visible="newDrawerVisible" header="发起 OA 审批单" size="520px" :close-btn="true">
       <t-form label-align="top" class="drawer-form">
         <t-form-item label="审批类型">
           <t-radio-group v-model="newForm.bizType" variant="default-filled">
             <t-radio-button value="EXPENSE">差旅报销</t-radio-button>
             <t-radio-button value="LEAVE">考勤请假</t-radio-button>
             <t-radio-button value="PURCHASE">物资采购</t-radio-button>
+            <t-radio-button value="CONTRACT">合同用印</t-radio-button>
           </t-radio-group>
         </t-form-item>
 
@@ -127,17 +200,17 @@
         </t-form-item>
 
         <template v-if="newForm.bizType === 'EXPENSE'">
-          <div class="form-row-3">
+          <div class="form-row-2">
             <t-form-item label="报销金额（元）">
-              <t-input-number v-model="newForm.amount" :min="0.01" :decimal-places="2" style="width: 100%" />
-            </t-form-item>
-            <t-form-item label="出差城市">
-              <t-input v-model="newForm.city" placeholder="如 北京 / 青岛" />
+              <t-input-number v-model="newForm.amount" theme="normal" :min="0.01" :decimal-places="2" style="width: 100%" />
             </t-form-item>
             <t-form-item label="住宿晚数">
-              <t-input-number v-model="newForm.days" :min="1" :max="60" style="width: 100%" />
+              <t-input-number v-model="newForm.days" theme="normal" :min="1" :max="60" style="width: 100%" />
             </t-form-item>
           </div>
+          <t-form-item label="出差城市">
+            <t-input v-model="newForm.city" placeholder="如 北京 / 上海 / 青岛" />
+          </t-form-item>
         </template>
 
         <template v-else-if="newForm.bizType === 'LEAVE'">
@@ -151,15 +224,24 @@
               </t-select>
             </t-form-item>
             <t-form-item label="请假天数">
-              <t-input-number v-model="newForm.days" :min="1" :max="90" style="width: 100%" />
+              <t-input-number v-model="newForm.days" theme="normal" :min="1" :max="90" style="width: 100%" />
             </t-form-item>
           </div>
+        </template>
+
+        <template v-else-if="newForm.bizType === 'CONTRACT'">
+          <t-form-item label="合同标的金额（元）">
+            <t-input-number v-model="newForm.amount" theme="normal" :min="0.01" :decimal-places="2" style="width: 100%" />
+          </t-form-item>
+          <t-form-item label="合同对方与核心付款条款">
+            <t-input v-model="newForm.itemSpec" placeholder="如 某某科技有限公司 · 签约预付 30%，验收后付清尾款" />
+          </t-form-item>
         </template>
 
         <template v-else>
           <div class="form-row-2">
             <t-form-item label="采购预算（元）">
-              <t-input-number v-model="newForm.amount" :min="0.01" :decimal-places="2" style="width: 100%" />
+              <t-input-number v-model="newForm.amount" theme="normal" :min="0.01" :decimal-places="2" style="width: 100%" />
             </t-form-item>
             <t-form-item label="物品名称与规格">
               <t-input v-model="newForm.itemSpec" placeholder="如 27寸4K显示器 × 2台" />
@@ -171,7 +253,7 @@
           <t-textarea
             v-model="newForm.reason"
             :autosize="{ minRows: 3, maxRows: 6 }"
-            placeholder="请说明业务背景、超标情况说明或比价信息，AI 预审将结合制度条款评估合规性"
+            placeholder="请说明业务背景、超标情况说明、合同风险点或比价信息，AI 预审将结合制度条款评估合规性"
           />
         </t-form-item>
       </t-form>
@@ -188,6 +270,7 @@
       v-model:visible="detailVisible"
       :header="activeOrder ? `${activeOrder.orderNo} · ${activeOrder.title}` : '审批单详情'"
       size="620px"
+      :close-btn="true"
       :footer="false"
     >
       <div v-if="activeOrder" class="detail-stack">
@@ -214,7 +297,7 @@
           </div>
 
           <div v-if="activeOrder.bizType !== 'LEAVE'" class="meta-item">
-            <span class="meta-label">申请金额</span>
+            <span class="meta-label">{{ activeOrder.bizType === 'CONTRACT' ? '合同金额' : '申请金额' }}</span>
             <span class="meta-value tabular-nums amount-strong">{{ formatMoney(activeOrder.amount) }}</span>
           </div>
           <div v-if="activeOrder.bizType === 'EXPENSE'" class="meta-item">
@@ -227,6 +310,10 @@
           </div>
           <div v-if="activeOrder.bizType === 'PURCHASE'" class="meta-item">
             <span class="meta-label">采购规格</span>
+            <span class="meta-value">{{ activeOrder.itemSpec || '-' }}</span>
+          </div>
+          <div v-if="activeOrder.bizType === 'CONTRACT'" class="meta-item">
+            <span class="meta-label">合同对方与付款条款</span>
             <span class="meta-value">{{ activeOrder.itemSpec || '-' }}</span>
           </div>
           <div class="meta-item">
@@ -377,24 +464,39 @@ import {
 } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
-import type { ApprovalTaskVO, OaApprovalOrder, ProcessTimelineVO, UserVO } from '@/types/api'
+import type {
+  ApprovalTaskVO,
+  OaApprovalOrder,
+  ProcessDefinitionVO,
+  ProcessTimelineVO,
+  UserVO
+} from '@/types/api'
 import { bizTypeLabel, formatDateTime, formatMoney, orderStatusMeta, riskMeta } from '@/utils/format'
 
 const route = useRoute()
 const authStore = useAuthStore()
 
-const activeTab = ref<'todo' | 'mine' | 'all'>('todo')
+const activeTab = ref<'todo' | 'mine' | 'all' | 'processes'>('todo')
 const loading = ref(false)
+const loadingProcesses = ref(false)
 const exporting = ref(false)
+const batchApproving = ref(false)
 const todoTasks = ref<ApprovalTaskVO[]>([])
 const orders = ref<OaApprovalOrder[]>([])
+const processes = ref<ProcessDefinitionVO[]>([])
 const users = ref<UserVO[]>([])
+const selectedOrderIds = ref<number[]>([])
 
 const filters = reactive({
   bizType: '',
   status: '',
   riskLevel: '',
   keyword: ''
+})
+
+const pagination = reactive({
+  current: 1,
+  pageSize: 10
 })
 
 const newDrawerVisible = ref(false)
@@ -421,17 +523,32 @@ const withdrawing = ref(false)
 const taskComment = ref('')
 const transferTarget = ref('')
 
-const tableColumns: PrimaryTableCol<OaApprovalOrder>[] = [
-  { colKey: 'orderNo', title: '单号', width: 168 },
+const baseColumns: PrimaryTableCol<OaApprovalOrder>[] = [
+  { colKey: 'orderNo', title: '单号', width: 176, ellipsis: true },
   { colKey: 'bizType', title: '类型', width: 96 },
   { colKey: 'title', title: '审批标题', minWidth: 180, ellipsis: true },
-  { colKey: 'applicantName', title: '申请人', width: 96 },
-  { colKey: 'amount', title: '金额 / 天数', width: 120, align: 'right' },
+  { colKey: 'applicantName', title: '申请人', width: 108, ellipsis: true },
+  { colKey: 'amount', title: '金额 / 天数', width: 124, align: 'right' },
   { colKey: 'aiRiskLevel', title: 'AI 风险', width: 100 },
-  { colKey: 'currentNode', title: '当前节点', width: 128, ellipsis: true },
-  { colKey: 'status', title: '状态', width: 92 },
-  { colKey: 'createdAt', title: '提交时间', width: 150 },
+  { colKey: 'currentNode', title: '当前节点', width: 132, ellipsis: true },
+  { colKey: 'status', title: '状态', width: 88 },
+  { colKey: 'createdAt', title: '提交时间', width: 156 },
   { colKey: 'op', title: '操作', width: 96, fixed: 'right' }
+]
+
+const activeColumns = computed<PrimaryTableCol<OaApprovalOrder>[]>(() => {
+  if (activeTab.value === 'todo') {
+    return [{ colKey: 'row-select', type: 'multiple', width: 46 }, ...baseColumns]
+  }
+  return baseColumns
+})
+
+const processColumns: PrimaryTableCol<ProcessDefinitionVO>[] = [
+  { colKey: 'key', title: '流程标识 (Key)', width: 220, ellipsis: true },
+  { colKey: 'name', title: '流程名称', minWidth: 220, ellipsis: true },
+  { colKey: 'version', title: '版本', width: 92 },
+  { colKey: 'activeInstances', title: '活跃运行实例', width: 132, align: 'right' },
+  { colKey: 'deploymentId', title: '部署 ID', minWidth: 220, ellipsis: true }
 ]
 
 const displayRows = computed<OaApprovalOrder[]>(() => {
@@ -441,6 +558,11 @@ const displayRows = computed<OaApprovalOrder[]>(() => {
   return orders.value
 })
 
+const pagedRows = computed<OaApprovalOrder[]>(() => {
+  const start = (pagination.current - 1) * pagination.pageSize
+  return displayRows.value.slice(start, start + pagination.pageSize)
+})
+
 const activeTask = computed(() => {
   if (!activeOrder.value) return null
   return findTaskForOrder(activeOrder.value.id)
@@ -448,6 +570,10 @@ const activeTask = computed(() => {
 
 function findTaskForOrder(orderId: number): ApprovalTaskVO | null {
   return todoTasks.value.find((t) => t.order?.id === orderId) || null
+}
+
+function onSelectChange(keys: Array<string | number>) {
+  selectedOrderIds.value = keys.map((k) => Number(k)).filter((n) => !Number.isNaN(n))
 }
 
 function leaveTypeLabel(t?: string) {
@@ -463,10 +589,11 @@ function leaveTypeLabel(t?: string) {
 async function loadTodo() {
   const { data } = await request.get<ApiResult<ApprovalTaskVO[]>>('/oa/approvals/todo')
   todoTasks.value = data.data || []
+  selectedOrderIds.value = []
 }
 
 async function loadOrders() {
-  if (activeTab.value === 'todo') return
+  if (activeTab.value === 'todo' || activeTab.value === 'processes') return
   loading.value = true
   try {
     const endpoint = activeTab.value === 'mine' ? '/oa/approvals/mine' : '/oa/approvals/all'
@@ -477,8 +604,19 @@ async function loadOrders() {
     if (filters.keyword.trim()) params.keyword = filters.keyword.trim()
     const { data } = await request.get<ApiResult<OaApprovalOrder[]>>(endpoint, { params })
     orders.value = data.data || []
+    pagination.current = 1
   } finally {
     loading.value = false
+  }
+}
+
+async function loadProcesses() {
+  loadingProcesses.value = true
+  try {
+    const { data } = await request.get<ApiResult<ProcessDefinitionVO[]>>('/oa/processes')
+    processes.value = data.data || []
+  } finally {
+    loadingProcesses.value = false
   }
 }
 
@@ -486,17 +624,43 @@ async function loadCurrent() {
   loading.value = true
   try {
     await loadTodo()
-    if (activeTab.value !== 'todo') {
+    if (activeTab.value === 'processes') {
+      await loadProcesses()
+    } else if (activeTab.value !== 'todo') {
       await loadOrders()
     }
+    pagination.current = 1
   } finally {
     loading.value = false
   }
 }
 
 function onTabChange(val: TabValue) {
-  activeTab.value = String(val) as 'todo' | 'mine' | 'all'
+  activeTab.value = String(val) as 'todo' | 'mine' | 'all' | 'processes'
+  selectedOrderIds.value = []
+  pagination.current = 1
   loadCurrent()
+}
+
+async function batchApproveSelected() {
+  const taskIds = selectedOrderIds.value
+    .map((oid) => findTaskForOrder(oid)?.taskId)
+    .filter((tid): tid is string => Boolean(tid))
+  if (taskIds.length === 0) return
+
+  batchApproving.value = true
+  try {
+    await request.post('/oa/approvals/tasks/batch-complete', {
+      taskIds,
+      approved: true,
+      comment: '批量同意通过'
+    })
+    MessagePlugin.success(`已批量同意 ${taskIds.length} 项待办任务`)
+    selectedOrderIds.value = []
+    await Promise.all([loadCurrent(), loadProcesses()])
+  } finally {
+    batchApproving.value = false
+  }
 }
 
 function openNewDrawer() {
@@ -523,15 +687,15 @@ async function submitOrder() {
       title: newForm.title.trim(),
       amount: newForm.bizType === 'LEAVE' ? 0 : newForm.amount,
       city: newForm.bizType === 'EXPENSE' ? newForm.city.trim() : null,
-      days: newForm.bizType === 'PURCHASE' ? 1 : newForm.days,
+      days: newForm.bizType === 'PURCHASE' || newForm.bizType === 'CONTRACT' ? 1 : newForm.days,
       leaveType: newForm.bizType === 'LEAVE' ? newForm.leaveType : null,
-      itemSpec: newForm.bizType === 'PURCHASE' ? newForm.itemSpec.trim() : null,
+      itemSpec: newForm.bizType === 'PURCHASE' || newForm.bizType === 'CONTRACT' ? newForm.itemSpec.trim() : null,
       reason: newForm.reason.trim()
     })
     MessagePlugin.success(`单据 ${data.data.orderNo} 已提交，AI 预审评级：${riskMeta(data.data.aiRiskLevel).label}`)
     newDrawerVisible.value = false
     activeTab.value = 'mine'
-    await loadCurrent()
+    await Promise.all([loadCurrent(), loadProcesses()])
     await openDetail(data.data)
   } finally {
     submittingOrder.value = false
@@ -591,7 +755,7 @@ async function completeTask(approved: boolean) {
     activeOrder.value = data.data
     taskComment.value = ''
     MessagePlugin.success(approved ? '已同意通过' : '已驳回该审批单')
-    await loadCurrent()
+    await Promise.all([loadCurrent(), loadProcesses()])
     await loadTimeline(data.data.id)
   } finally {
     processingTask.value = false
@@ -623,7 +787,7 @@ async function withdrawOrder() {
     const { data } = await request.post<ApiResult<OaApprovalOrder>>(`/oa/approvals/${activeOrder.value.id}/withdraw`)
     activeOrder.value = data.data
     MessagePlugin.success('审批单已撤回')
-    await loadCurrent()
+    await Promise.all([loadCurrent(), loadProcesses()])
     await loadTimeline(data.data.id)
   } finally {
     withdrawing.value = false
@@ -661,13 +825,13 @@ async function loadUsersForTransfer() {
 
 onMounted(async () => {
   const tab = String(route.query.tab || '')
-  if (tab === 'todo' || tab === 'mine' || tab === 'all') {
+  if (tab === 'todo' || tab === 'mine' || tab === 'all' || tab === 'processes') {
     activeTab.value = tab
   }
   if (route.query.risk) {
     filters.riskLevel = String(route.query.risk)
   }
-  await Promise.all([loadCurrent(), loadUsersForTransfer()])
+  await Promise.all([loadCurrent(), loadProcesses(), loadUsersForTransfer()])
   if (route.query.new === '1') {
     openNewDrawer()
   }
@@ -699,6 +863,11 @@ onMounted(async () => {
   margin-bottom: 14px;
 }
 
+.proc-desc {
+  font-size: 13px;
+  color: var(--ys-ink-secondary);
+}
+
 .time-cell {
   font-size: 12.5px;
   color: var(--ys-ink-muted);
@@ -712,14 +881,8 @@ onMounted(async () => {
 
 .form-row-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-}
-
-.form-row-3 {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr 0.9fr;
-  gap: 10px;
 }
 
 .drawer-footer {
@@ -897,5 +1060,12 @@ onMounted(async () => {
   padding-top: 14px;
   display: flex;
   justify-content: flex-end;
+}
+
+@media (max-width: 540px) {
+  .form-row-2,
+  .detail-meta-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

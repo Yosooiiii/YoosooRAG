@@ -3,16 +3,21 @@ package com.yosoo.rag.module.rag.controller;
 import com.yosoo.rag.common.api.Result;
 import com.yosoo.rag.common.security.SecurityContextHelper;
 import com.yosoo.rag.module.rag.dto.*;
+import com.yosoo.rag.module.rag.entity.RagPromptTemplate;
 import com.yosoo.rag.module.rag.entity.RagSession;
 import com.yosoo.rag.module.rag.service.RagChatService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 @Tag(name = "3. 企业制度多轮问答与 AI-OA 抽取")
@@ -70,5 +75,57 @@ public class RagChatController {
     @PostMapping("/chat/extract-oa")
     public Result<OaDraftExtractVO> extractOaDraft(@Valid @RequestBody OaDraftExtractRequest request) {
         return Result.ok(ragChatService.extractOaDraft(request.getPrompt(), SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "提交或清除消息点赞/点踩反馈")
+    @PostMapping("/messages/{id}/feedback")
+    public Result<RagMessageVO> submitFeedback(@PathVariable Long id,
+                                               @RequestBody(required = false) MessageFeedbackRequest request) {
+        String feedback = request != null ? request.getFeedback() : null;
+        return Result.ok(ragChatService.updateMessageFeedback(id, feedback, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "导出对话会话为 Markdown 文档")
+    @GetMapping(value = "/sessions/{id}/export", produces = "text/markdown; charset=UTF-8")
+    public ResponseEntity<String> exportSession(@PathVariable Long id) {
+        RagChatService.SessionExportResult exported = ragChatService.exportSessionMarkdown(id, SecurityContextHelper.getCurrentUser());
+        String encodedName = URLEncoder.encode(exported.fileName(), StandardCharsets.UTF_8).replace("+", "%20");
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"session-" + id + ".md\"; filename*=UTF-8''" + encodedName)
+                .contentType(MediaType.parseMediaType("text/markdown; charset=UTF-8"))
+                .body(exported.markdown());
+    }
+
+    @Operation(summary = "查询提示词模板列表")
+    @GetMapping("/prompts")
+    public Result<List<RagPromptTemplate>> listPrompts(@RequestParam(required = false) String category) {
+        return Result.ok(ragChatService.listPromptTemplates(category));
+    }
+
+    @Operation(summary = "新增提示词模板")
+    @PostMapping("/prompts")
+    public Result<RagPromptTemplate> createPrompt(@Valid @RequestBody PromptTemplateRequest request) {
+        return Result.ok(ragChatService.createPromptTemplate(request, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "编辑提示词模板")
+    @PutMapping("/prompts/{id}")
+    public Result<RagPromptTemplate> updatePrompt(@PathVariable Long id,
+                                                  @RequestBody PromptTemplateRequest request) {
+        return Result.ok(ragChatService.updatePromptTemplate(id, request, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "删除提示词模板")
+    @DeleteMapping("/prompts/{id}")
+    public Result<Void> deletePrompt(@PathVariable Long id) {
+        ragChatService.deletePromptTemplate(id, SecurityContextHelper.getCurrentUser());
+        return Result.ok();
+    }
+
+    @Operation(summary = "记录提示词模板使用次数")
+    @PostMapping("/prompts/{id}/use")
+    public Result<RagPromptTemplate> usePrompt(@PathVariable Long id) {
+        return Result.ok(ragChatService.usePromptTemplate(id));
     }
 }

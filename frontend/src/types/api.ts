@@ -99,12 +99,90 @@ export interface RagMessageVO {
   role: 'user' | 'assistant'
   content: string
   citations?: RagCitation[]
+  feedback?: 'UP' | 'DOWN' | string | null
   createdAt?: string
   streaming?: boolean
 }
 
+export interface RagPromptTemplate {
+  id: number
+  name: string
+  category?: string
+  description?: string
+  promptTemplate: string
+  isSystem?: boolean
+  usageCount?: number
+  creatorId?: number
+  createdAt?: string
+}
+
+export interface RagDebugHitVO {
+  chunkId: number
+  docId: number
+  title: string
+  visibility: string
+  deptId?: number
+  score: number
+  matchedTerms?: string[]
+  snippet: string
+}
+
+export interface RagDebugSearchVO {
+  latencyMs: number
+  totalChunksScanned: number
+  allowedChunks: number
+  filteredOutCount: number
+  simulatedRole: string
+  simulatedDeptId?: number
+  results: RagDebugHitVO[]
+}
+
+export interface SysNotification {
+  id: number
+  userId: number
+  type: string
+  title: string
+  content: string
+  bizType?: string
+  bizId?: number
+  isRead: boolean
+  createdAt?: string
+}
+
+export interface AiDocDraft {
+  id: number
+  title: string
+  docType: 'NOTICE' | 'REPORT' | 'POLICY' | 'CONTRACT' | string
+  prompt?: string
+  content: string
+  complianceReport?: string
+  status: 'DRAFT' | 'PUBLISHED_TO_KB' | string
+  publishedDocId?: number | null
+  authorId?: number
+  deptId?: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface DocComplianceReviewVO {
+  report: string
+  citations: RagCitation[]
+}
+
+export interface ProcessDefinitionVO {
+  id: string
+  key: string
+  name: string
+  version: number
+  deploymentId?: string
+  description?: string
+  activeInstanceCount?: number
+  activeInstances?: number
+  runningCount?: number
+}
+
 export interface OaDraftExtractVO {
-  bizType: 'EXPENSE' | 'LEAVE' | 'PURCHASE' | string
+  bizType: 'EXPENSE' | 'LEAVE' | 'PURCHASE' | 'CONTRACT' | string
   title: string
   amount: number
   city?: string

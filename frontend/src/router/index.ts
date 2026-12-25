@@ -4,6 +4,7 @@ import LoginView from '@/views/LoginView.vue'
 import DashboardView from '@/views/DashboardView.vue'
 import KnowledgeView from '@/views/KnowledgeView.vue'
 import RagChatView from '@/views/RagChatView.vue'
+import DocStudioView from '@/views/DocStudioView.vue'
 import ApprovalView from '@/views/ApprovalView.vue'
 import OrgAdminView from '@/views/OrgAdminView.vue'
 import SettingsView from '@/views/SettingsView.vue'
@@ -21,6 +22,7 @@ const router = createRouter({
         { path: 'dashboard', name: 'Dashboard', component: DashboardView, meta: { title: '工作台' } },
         { path: 'knowledge', name: 'Knowledge', component: KnowledgeView, meta: { title: '知识库中心' } },
         { path: 'chat', name: 'RagChat', component: RagChatView, meta: { title: 'AI 制度问答' } },
+        { path: 'doc-studio', name: 'DocStudio', component: DocStudioView, meta: { title: 'AI 公文与合规' } },
         { path: 'approvals', name: 'Approvals', component: ApprovalView, meta: { title: 'OA 审批中心' } },
         { path: 'admin/org', name: 'OrgAdmin', component: OrgAdminView, meta: { title: '组织与用户' } },
         { path: 'settings', name: 'Settings', component: SettingsView, meta: { title: 'AI 与制度配置' } },

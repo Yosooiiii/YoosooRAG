@@ -44,7 +44,9 @@
           :key="cat.id"
           class="cat-item"
           :class="{ active: activeCategoryId === cat.id }"
+          tabindex="0"
           @click="selectCategory(cat.id)"
+          @keydown.enter="selectCategory(cat.id)"
         >
           <span class="cat-item-main">
             <BookOpenIcon size="15px" />
@@ -77,7 +79,7 @@
             v-model="filters.keyword"
             placeholder="搜索文档标题、文件名或摘要..."
             clearable
-            style="width: 260px"
+            style="width: 240px"
             @enter="loadDocs"
             @clear="loadDocs"
           >
@@ -88,7 +90,7 @@
             v-model="filters.visibility"
             placeholder="可见范围"
             clearable
-            style="width: 140px"
+            style="width: 132px"
             @change="loadDocs"
           >
             <t-option value="PUBLIC" label="全员可见" />
@@ -100,89 +102,116 @@
             <template #icon><RefreshIcon /></template>
             刷新
           </t-button>
+
+          <t-popconfirm
+            v-if="selectedDocIds.length > 0"
+            :content="`确认批量删除选中的 ${selectedDocIds.length} 份文档及其全部切片？`"
+            @confirm="batchDeleteSelected"
+          >
+            <t-button theme="danger" variant="outline" :loading="batchDeleting">
+              <template #icon><DeleteIcon /></template>
+              批量删除 ({{ selectedDocIds.length }})
+            </t-button>
+          </t-popconfirm>
         </div>
 
-        <t-button theme="primary" @click="openUploadDrawer">
-          <template #icon><UploadIcon /></template>
-          上传制度文档
-        </t-button>
+        <div class="ys-toolbar-group">
+          <t-button variant="outline" @click="openDebugDrawer">
+            <template #icon><ControlPlatformIcon /></template>
+            检索与 ACL 调试实验室
+          </t-button>
+          <t-button variant="outline" @click="openCreateTextDrawer">
+            <template #icon><FileAddIcon /></template>
+            在线新建文档
+          </t-button>
+          <t-button theme="primary" @click="openUploadDrawer">
+            <template #icon><UploadIcon /></template>
+            上传制度文档
+          </t-button>
+        </div>
       </div>
 
       <t-skeleton v-if="loading && !docs.length" animation="flashed" :row-col="[{ height: '42px' }, { height: '42px' }, { height: '42px' }, { height: '42px' }]" />
 
-      <t-table
-        v-else-if="docs.length > 0"
-        row-key="id"
-        :data="docs"
-        :columns="columns"
-        :loading="loading"
-        hover
-        size="medium"
-      >
-        <template #title="{ row }">
-          <div class="doc-title-cell">
-            <FileIcon size="16px" class="doc-icon" />
-            <div class="doc-title-text">
-              <span class="doc-name">{{ row.title }}</span>
-              <span class="doc-meta">{{ row.fileName }} · {{ formatFileSize(row.fileSize) }}</span>
+      <div v-else-if="docs.length > 0" class="ys-table-wrap">
+        <t-table
+          row-key="id"
+          :data="docs"
+          :columns="columns"
+          :loading="loading"
+          :selected-row-keys="selectedDocIds"
+          hover
+          size="medium"
+          @select-change="onSelectChange"
+        >
+          <template #title="{ row }">
+            <div class="doc-title-cell">
+              <FileIcon size="16px" class="doc-icon" />
+              <div class="doc-title-text">
+                <span class="doc-name" :title="row.title">{{ row.title }}</span>
+                <span class="doc-meta">{{ row.fileName }} · {{ formatFileSize(row.fileSize) }}</span>
+              </div>
             </div>
-          </div>
-        </template>
+          </template>
 
-        <template #categoryId="{ row }">
-          <span>{{ categoryName(row.categoryId) }}</span>
-        </template>
+          <template #categoryId="{ row }">
+            <span>{{ categoryName(row.categoryId) }}</span>
+          </template>
 
-        <template #visibility="{ row }">
-          <t-tag
-            size="small"
-            variant="light"
-            :theme="row.visibility === 'PUBLIC' ? 'success' : row.visibility === 'DEPT' ? 'warning' : 'danger'"
-          >
-            {{ visibilityLabel(row.visibility) }}
-          </t-tag>
-        </template>
+          <template #visibility="{ row }">
+            <t-tag
+              size="small"
+              variant="light"
+              :theme="row.visibility === 'PUBLIC' ? 'success' : row.visibility === 'DEPT' ? 'warning' : 'danger'"
+            >
+              {{ visibilityLabel(row.visibility) }}
+            </t-tag>
+          </template>
 
-        <template #securityLvl="{ row }">
-          <t-tag size="small" variant="outline" :theme="row.securityLvl === 'CONFIDENTIAL' ? 'danger' : 'default'">
-            {{ securityLabel(row.securityLvl) }}
-          </t-tag>
-        </template>
+          <template #securityLvl="{ row }">
+            <t-tag size="small" variant="outline" :theme="row.securityLvl === 'CONFIDENTIAL' ? 'danger' : 'default'">
+              {{ securityLabel(row.securityLvl) }}
+            </t-tag>
+          </template>
 
-        <template #chunkCount="{ row }">
-          <span class="tabular-nums">{{ row.chunkCount ?? 0 }}</span>
-        </template>
+          <template #chunkCount="{ row }">
+            <span class="tabular-nums">{{ row.chunkCount ?? 0 }}</span>
+          </template>
 
-        <template #status="{ row }">
-          <t-tag size="small" variant="light" :theme="row.status === 'READY' ? 'success' : 'warning'">
-            {{ row.status === 'READY' ? '已索引' : row.status }}
-          </t-tag>
-        </template>
+          <template #status="{ row }">
+            <t-tag size="small" variant="light" :theme="row.status === 'READY' ? 'success' : 'warning'">
+              {{ row.status === 'READY' ? '已索引' : row.status }}
+            </t-tag>
+          </template>
 
-        <template #updatedAt="{ row }">
-          <span class="mono time-cell">{{ formatDateTime(row.updatedAt || row.createdAt) }}</span>
-        </template>
+          <template #updatedAt="{ row }">
+            <span class="mono time-cell">{{ formatDateTime(row.updatedAt || row.createdAt) }}</span>
+          </template>
 
-        <template #op="{ row }">
-          <div class="op-actions">
-            <t-link theme="primary" hover="color" @click="openChunkDrawer(row)">切片检视</t-link>
-            <t-link theme="default" hover="color" @click="openEditDrawer(row)">编辑</t-link>
-            <t-popconfirm content="删除文档将同步清除其所有向量切片，确认删除？" @confirm="deleteDoc(row.id)">
-              <t-link theme="danger" hover="color">删除</t-link>
-            </t-popconfirm>
-          </div>
-        </template>
-      </t-table>
+          <template #op="{ row }">
+            <div class="op-actions">
+              <t-link theme="primary" hover="color" @click="openChunkDrawer(row)">切片检视</t-link>
+              <t-link theme="default" hover="color" @click="openEditDrawer(row)">编辑</t-link>
+              <t-popconfirm content="删除文档将同步清除其所有向量切片，确认删除？" @confirm="deleteDoc(row.id)">
+                <t-link theme="danger" hover="color">删除</t-link>
+              </t-popconfirm>
+            </div>
+          </template>
+        </t-table>
+      </div>
 
       <div v-else class="ys-empty">
         <div class="ys-empty-icon"><BookOpenIcon size="20px" /></div>
         <p class="ys-empty-title">当前筛选条件下暂无知识文档</p>
-        <p class="ys-empty-desc">支持上传 PDF、Word、Markdown 或 TXT 格式的企业规章制度，系统将自动解析并切分为可溯源检索片段。</p>
-        <t-button theme="primary" size="small" @click="openUploadDrawer">上传第一份制度文档</t-button>
+        <p class="ys-empty-desc">支持上传 PDF、Word、Markdown 或 TXT 格式的企业规章制度，或直接在线编写 Markdown 制度入库。</p>
+        <div class="ys-toolbar-group">
+          <t-button variant="outline" size="small" @click="openCreateTextDrawer">在线新建文档</t-button>
+          <t-button theme="primary" size="small" @click="openUploadDrawer">上传第一份制度文档</t-button>
+        </div>
       </div>
     </section>
 
-    <t-drawer v-model:visible="uploadVisible" header="上传制度文档并索引" size="480px">
+    <t-drawer v-model:visible="uploadVisible" header="上传制度文档并索引" size="480px" :close-btn="true">
       <t-form label-align="top" class="drawer-form">
         <t-form-item label="选择文档文件（PDF / DOCX / MD / TXT）">
           <div
@@ -241,10 +270,10 @@
 
         <div class="form-row-2">
           <t-form-item label="切片大小 (字符)">
-            <t-input-number v-model="uploadForm.chunkSize" :min="100" :max="2000" :step="50" style="width: 100%" />
+            <t-input-number v-model="uploadForm.chunkSize" theme="normal" :min="100" :max="2000" :step="50" style="width: 100%" />
           </t-form-item>
           <t-form-item label="重叠长度 (字符)">
-            <t-input-number v-model="uploadForm.chunkOverlap" :min="0" :max="500" :step="20" style="width: 100%" />
+            <t-input-number v-model="uploadForm.chunkOverlap" theme="normal" :min="0" :max="500" :step="20" style="width: 100%" />
           </t-form-item>
         </div>
       </t-form>
@@ -257,7 +286,154 @@
       </template>
     </t-drawer>
 
-    <t-drawer v-model:visible="editVisible" header="编辑文档元数据" size="440px">
+    <t-drawer v-model:visible="createTextVisible" header="在线新建 Markdown 制度文档" size="560px" :close-btn="true">
+      <t-form label-align="top" class="drawer-form">
+        <t-form-item label="文档标题">
+          <t-input v-model="textForm.title" placeholder="例如：2026 年研发部服务器采购与安全规范" />
+        </t-form-item>
+
+        <t-form-item label="归属分类">
+          <t-select v-model="textForm.categoryId" placeholder="请选择知识分类">
+            <t-option v-for="c in categories" :key="c.id" :value="c.id" :label="c.name" />
+          </t-select>
+        </t-form-item>
+
+        <div class="form-row-2">
+          <t-form-item label="ACL 可见范围">
+            <t-select v-model="textForm.visibility">
+              <t-option value="PUBLIC" label="全员可见 (PUBLIC)" />
+              <t-option value="DEPT" label="仅本部门 (DEPT)" />
+              <t-option value="ADMIN_ONLY" label="仅管理员 (ADMIN_ONLY)" />
+            </t-select>
+          </t-form-item>
+          <t-form-item label="文档密级">
+            <t-select v-model="textForm.securityLvl">
+              <t-option value="PUBLIC" label="公开" />
+              <t-option value="INTERNAL" label="内部" />
+              <t-option value="CONFIDENTIAL" label="机密" />
+            </t-select>
+          </t-form-item>
+        </div>
+
+        <div class="form-row-2">
+          <t-form-item label="切片大小 (字符)">
+            <t-input-number v-model="textForm.chunkSize" theme="normal" :min="100" :max="2000" :step="50" style="width: 100%" />
+          </t-form-item>
+          <t-form-item label="重叠长度 (字符)">
+            <t-input-number v-model="textForm.chunkOverlap" theme="normal" :min="0" :max="500" :step="20" style="width: 100%" />
+          </t-form-item>
+        </div>
+
+        <t-form-item label="Markdown 正文内容">
+          <t-textarea
+            v-model="textForm.content"
+            :autosize="{ minRows: 8, maxRows: 16 }"
+            placeholder="# 制度标题&#10;&#10;可直接编写或粘贴 Markdown 规章条款，提交后将自动完成切分并进入混合检索引擎..."
+          />
+        </t-form-item>
+      </t-form>
+
+      <template #footer>
+        <div class="drawer-footer">
+          <t-button variant="outline" @click="createTextVisible = false">取消</t-button>
+          <t-button theme="primary" :loading="creatingText" @click="submitCreateText">立即入库并索引</t-button>
+        </div>
+      </template>
+    </t-drawer>
+
+    <t-drawer v-model:visible="debugVisible" header="RAG 检索与 ACL 权限调试实验室" size="640px" :close-btn="true" :footer="false">
+      <div class="debug-wrap">
+        <t-form label-align="top" class="drawer-form">
+          <t-form-item label="测试检索问句 / 关键词">
+            <t-input
+              v-model="debugForm.query"
+              placeholder="输入测试问题，如：北京出差住宿上限是多少？"
+              @enter="runDebugSearch"
+            />
+          </t-form-item>
+
+          <div class="form-row-2">
+            <t-form-item label="模拟身份角色（管理员可跨角色模拟）">
+              <t-select v-model="debugForm.simulateRole" :disabled="!authStore.isAdmin">
+                <t-option value="EMPLOYEE" label="普通员工 (EMPLOYEE)" />
+                <t-option value="MANAGER" label="部门经理 (MANAGER)" />
+                <t-option value="FINANCE" label="财务复核 (FINANCE)" />
+                <t-option value="ADMIN" label="系统管理员 (ADMIN)" />
+              </t-select>
+            </t-form-item>
+            <t-form-item label="模拟所属部门">
+              <t-select v-model="debugForm.simulateDeptId" :disabled="!authStore.isAdmin" clearable placeholder="当前用户部门">
+                <t-option v-for="d in depts" :key="d.id" :value="d.id" :label="d.deptName" />
+              </t-select>
+            </t-form-item>
+          </div>
+
+          <div class="form-row-2">
+            <t-form-item label="限定知识分类">
+              <t-select v-model="debugForm.categoryId" clearable placeholder="全部授权分类">
+                <t-option v-for="c in categories" :key="c.id" :value="c.id" :label="c.name" />
+              </t-select>
+            </t-form-item>
+            <t-form-item label="返回 TopK">
+              <t-input-number v-model="debugForm.topK" theme="normal" :min="1" :max="20" style="width: 100%" />
+            </t-form-item>
+          </div>
+
+          <t-button theme="primary" :loading="debugging" block @click="runDebugSearch">
+            <template #icon><SearchIcon /></template>
+            执行 ACL 检索模拟
+          </t-button>
+        </t-form>
+
+        <template v-if="debugResult">
+          <div class="debug-metrics">
+            <div class="debug-metric">
+              <span class="dm-label">检索耗时</span>
+              <span class="dm-val tabular-nums">{{ debugResult.latencyMs }} ms</span>
+            </div>
+            <div class="debug-metric">
+              <span class="dm-label">扫描切片总数</span>
+              <span class="dm-val tabular-nums">{{ debugResult.totalChunksScanned }}</span>
+            </div>
+            <div class="debug-metric">
+              <span class="dm-label">ACL 放行切片</span>
+              <span class="dm-val tabular-nums ok">{{ debugResult.allowedChunks }}</span>
+            </div>
+            <div class="debug-metric">
+              <span class="dm-label">ACL 拦截过滤</span>
+              <span class="dm-val tabular-nums blocked">{{ debugResult.filteredOutCount }}</span>
+            </div>
+          </div>
+
+          <div v-if="debugResult.results.length > 0" class="debug-hits">
+            <div v-for="(hit, idx) in debugResult.results" :key="`${hit.chunkId}-${idx}`" class="debug-hit">
+              <div class="debug-hit-head">
+                <div class="debug-hit-title">
+                  <t-tag size="small" variant="light" theme="primary" class="tabular-nums">#{{ idx + 1 }}</t-tag>
+                  <strong>{{ hit.title }}</strong>
+                  <t-tag size="small" variant="light" :theme="hit.visibility === 'PUBLIC' ? 'success' : hit.visibility === 'DEPT' ? 'warning' : 'danger'">
+                    {{ visibilityLabel(hit.visibility) }}
+                  </t-tag>
+                </div>
+                <span class="mono hit-score">Score {{ (hit.score ?? 0).toFixed(3) }}</span>
+              </div>
+              <div v-if="hit.matchedTerms && hit.matchedTerms.length > 0" class="hit-terms">
+                <span class="hit-terms-label">命中词：</span>
+                <t-tag v-for="t in hit.matchedTerms" :key="t" size="small" variant="outline">{{ t }}</t-tag>
+              </div>
+              <p class="hit-snippet">{{ hit.snippet }}</p>
+            </div>
+          </div>
+
+          <div v-else class="ys-empty">
+            <p class="ys-empty-title">当前模拟身份下未命中任何切片</p>
+            <p class="ys-empty-desc">可尝试更换关键词，或切换为管理员角色对比 ACL 拦截差异。</p>
+          </div>
+        </template>
+      </div>
+    </t-drawer>
+
+    <t-drawer v-model:visible="editVisible" header="编辑文档元数据" size="440px" :close-btn="true">
       <t-form label-align="top" class="drawer-form">
         <t-form-item label="文档标题">
           <t-input v-model="editForm.title" placeholder="请输入文档标题" />
@@ -295,15 +471,16 @@
       v-model:visible="chunkVisible"
       :header="activeDoc ? `切片检视 · ${activeDoc.title}` : '切片检视'"
       size="660px"
+      :close-btn="true"
       :footer="false"
     >
       <div class="chunk-studio">
         <div class="reindex-bar">
           <div class="reindex-inputs">
             <span class="reindex-label">切片大小</span>
-            <t-input-number v-model="reindexForm.chunkSize" size="small" :min="100" :max="2000" :step="50" style="width: 112px" />
+            <t-input-number v-model="reindexForm.chunkSize" theme="normal" size="small" :min="100" :max="2000" :step="50" style="width: 96px" />
             <span class="reindex-label">重叠</span>
-            <t-input-number v-model="reindexForm.chunkOverlap" size="small" :min="0" :max="500" :step="20" style="width: 100px" />
+            <t-input-number v-model="reindexForm.chunkOverlap" theme="normal" size="small" :min="0" :max="500" :step="20" style="width: 86px" />
           </div>
           <t-button size="small" theme="primary" variant="outline" :loading="reindexing" @click="reindexDoc">
             <template #icon><RefreshIcon /></template>
@@ -351,11 +528,14 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { MessagePlugin, type PrimaryTableCol } from 'tdesign-vue-next'
 import {
   AddIcon,
   BookOpenIcon,
+  ControlPlatformIcon,
   DeleteIcon,
+  FileAddIcon,
   FileIcon,
   FolderIcon,
   LayersIcon,
@@ -365,16 +545,20 @@ import {
 } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
-import type { KbCategory, KbChunk, KnowledgeDoc } from '@/types/api'
+import type { KbCategory, KbChunk, KnowledgeDoc, RagDebugSearchVO, SysDept } from '@/types/api'
 import { formatDateTime, formatFileSize, securityLabel, visibilityLabel } from '@/utils/format'
 
+const route = useRoute()
 const authStore = useAuthStore()
 
 const categories = ref<KbCategory[]>([])
+const depts = ref<SysDept[]>([])
 const docs = ref<KnowledgeDoc[]>([])
 const totalDocs = ref(0)
 const activeCategoryId = ref<number | null>(null)
 const loading = ref(false)
+const selectedDocIds = ref<number[]>([])
+const batchDeleting = ref(false)
 
 const filters = reactive({
   visibility: '',
@@ -407,6 +591,43 @@ const uploadForm = reactive<{
   chunkOverlap: 80
 })
 
+const createTextVisible = ref(false)
+const creatingText = ref(false)
+const textForm = reactive<{
+  title: string
+  content: string
+  categoryId: number | undefined
+  visibility: string
+  securityLvl: string
+  chunkSize: number
+  chunkOverlap: number
+}>({
+  title: '',
+  content: '',
+  categoryId: undefined,
+  visibility: 'PUBLIC',
+  securityLvl: 'INTERNAL',
+  chunkSize: 500,
+  chunkOverlap: 80
+})
+
+const debugVisible = ref(false)
+const debugging = ref(false)
+const debugResult = ref<RagDebugSearchVO | null>(null)
+const debugForm = reactive<{
+  query: string
+  categoryId: number | undefined
+  topK: number
+  simulateRole: string
+  simulateDeptId: number | undefined
+}>({
+  query: '',
+  categoryId: undefined,
+  topK: 6,
+  simulateRole: authStore.user?.roleCode || 'EMPLOYEE',
+  simulateDeptId: authStore.user?.deptId
+})
+
 const editVisible = ref(false)
 const savingEdit = ref(false)
 const editingDocId = ref<number | null>(null)
@@ -427,13 +648,14 @@ const chunkDrafts = reactive<Record<number, string>>({})
 const reindexForm = reactive({ chunkSize: 500, chunkOverlap: 80 })
 
 const columns: PrimaryTableCol<KnowledgeDoc>[] = [
-  { colKey: 'title', title: '文档名称', minWidth: 240 },
-  { colKey: 'categoryId', title: '分类', width: 136 },
+  { colKey: 'row-select', type: 'multiple', width: 46 },
+  { colKey: 'title', title: '文档名称', minWidth: 220, ellipsis: true },
+  { colKey: 'categoryId', title: '分类', width: 128, ellipsis: true },
   { colKey: 'visibility', title: 'ACL 范围', width: 108 },
   { colKey: 'securityLvl', title: '密级', width: 84 },
   { colKey: 'chunkCount', title: '切片数', width: 84, align: 'right' },
-  { colKey: 'status', title: '状态', width: 92 },
-  { colKey: 'updatedAt', title: '更新时间', width: 152 },
+  { colKey: 'status', title: '状态', width: 88 },
+  { colKey: 'updatedAt', title: '更新时间', width: 156 },
   { colKey: 'op', title: '操作', width: 170, fixed: 'right' }
 ]
 
@@ -441,11 +663,27 @@ function categoryName(id?: number) {
   return categories.value.find((c) => c.id === id)?.name || '未分类'
 }
 
+function onSelectChange(keys: Array<string | number>) {
+  selectedDocIds.value = keys.map((k) => Number(k)).filter((n) => !Number.isNaN(n))
+}
+
 async function loadCategories() {
   const { data } = await request.get<ApiResult<KbCategory[]>>('/rag/categories')
   categories.value = data.data || []
   if (!uploadForm.categoryId && categories.value.length > 0) {
     uploadForm.categoryId = categories.value[0].id
+  }
+  if (!textForm.categoryId && categories.value.length > 0) {
+    textForm.categoryId = categories.value[0].id
+  }
+}
+
+async function loadDepts() {
+  try {
+    const { data } = await request.get<ApiResult<SysDept[]>>('/admin/depts')
+    depts.value = data.data || []
+  } catch {
+    depts.value = []
   }
 }
 
@@ -458,6 +696,7 @@ async function loadDocs() {
     if (filters.keyword.trim()) params.keyword = filters.keyword.trim()
     const { data } = await request.get<ApiResult<KnowledgeDoc[]>>('/rag/docs', { params })
     docs.value = data.data || []
+    selectedDocIds.value = []
     if (activeCategoryId.value === null && !filters.visibility && !filters.keyword.trim()) {
       totalDocs.value = docs.value.length
     }
@@ -512,6 +751,80 @@ function openUploadDrawer() {
   uploadForm.chunkSize = 500
   uploadForm.chunkOverlap = 80
   uploadVisible.value = true
+}
+
+function openCreateTextDrawer() {
+  textForm.title = ''
+  textForm.content = ''
+  textForm.categoryId = activeCategoryId.value ?? categories.value[0]?.id
+  textForm.visibility = 'PUBLIC'
+  textForm.securityLvl = 'INTERNAL'
+  textForm.chunkSize = 500
+  textForm.chunkOverlap = 80
+  createTextVisible.value = true
+}
+
+async function submitCreateText() {
+  if (!textForm.title.trim() || !textForm.content.trim()) {
+    MessagePlugin.warning('请填写文档标题与 Markdown 正文')
+    return
+  }
+  creatingText.value = true
+  try {
+    const { data } = await request.post<ApiResult<KnowledgeDoc>>('/rag/docs/create-text', {
+      title: textForm.title.trim(),
+      content: textForm.content,
+      categoryId: textForm.categoryId,
+      visibility: textForm.visibility,
+      securityLvl: textForm.securityLvl,
+      chunkSize: textForm.chunkSize,
+      chunkOverlap: textForm.chunkOverlap
+    })
+    MessagePlugin.success(`文档《${data.data.title}》已入库，生成 ${data.data.chunkCount} 个切片`)
+    createTextVisible.value = false
+    await loadDocs()
+  } finally {
+    creatingText.value = false
+  }
+}
+
+function openDebugDrawer() {
+  debugForm.simulateRole = authStore.user?.roleCode || 'EMPLOYEE'
+  debugForm.simulateDeptId = authStore.user?.deptId
+  debugVisible.value = true
+}
+
+async function runDebugSearch() {
+  if (!debugForm.query.trim()) {
+    MessagePlugin.warning('请输入检索问句或关键词')
+    return
+  }
+  debugging.value = true
+  try {
+    const { data } = await request.post<ApiResult<RagDebugSearchVO>>('/rag/debug/search', {
+      query: debugForm.query.trim(),
+      categoryId: debugForm.categoryId || undefined,
+      topK: debugForm.topK,
+      simulateRole: debugForm.simulateRole,
+      simulateDeptId: debugForm.simulateDeptId || undefined
+    })
+    debugResult.value = data.data
+  } finally {
+    debugging.value = false
+  }
+}
+
+async function batchDeleteSelected() {
+  if (selectedDocIds.value.length === 0) return
+  batchDeleting.value = true
+  try {
+    await request.post('/rag/docs/batch-delete', { ids: selectedDocIds.value })
+    MessagePlugin.success(`已批量删除 ${selectedDocIds.value.length} 份文档`)
+    selectedDocIds.value = []
+    await loadDocs()
+  } finally {
+    batchDeleting.value = false
+  }
 }
 
 function onFileSelected(e: Event) {
@@ -657,8 +970,11 @@ async function reindexDoc() {
 }
 
 onMounted(async () => {
-  await loadCategories()
+  await Promise.all([loadCategories(), loadDepts()])
   await loadDocs()
+  if (route.query.upload === '1') {
+    openUploadDrawer()
+  }
 })
 </script>
 
@@ -668,6 +984,7 @@ onMounted(async () => {
   grid-template-columns: 236px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+  min-width: 0;
 }
 
 .kb-sidebar {
@@ -760,7 +1077,8 @@ onMounted(async () => {
   transition: opacity var(--ys-transition);
 }
 
-.cat-item:hover .cat-del-btn {
+.cat-item:hover .cat-del-btn,
+.cat-item:focus-within .cat-del-btn {
   opacity: 1;
 }
 
@@ -797,6 +1115,9 @@ onMounted(async () => {
 .doc-meta {
   font-size: 12px;
   color: var(--ys-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .op-actions {
@@ -818,7 +1139,7 @@ onMounted(async () => {
 
 .form-row-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -893,6 +1214,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .reindex-label {
@@ -932,8 +1254,127 @@ onMounted(async () => {
   color: var(--ys-ink-muted);
 }
 
+.debug-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.debug-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--ys-bg-subtle);
+}
+
+.debug-metric {
+  padding: 10px 12px;
+  border-right: 1px solid var(--ys-border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.debug-metric:last-child {
+  border-right: none;
+}
+
+.dm-label {
+  font-size: 11.5px;
+  color: var(--ys-ink-muted);
+}
+
+.dm-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ys-ink-primary);
+}
+
+.dm-val.ok {
+  color: var(--ys-success);
+}
+
+.dm-val.blocked {
+  color: var(--ys-danger);
+}
+
+.debug-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.debug-hit {
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.debug-hit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.debug-hit-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  min-width: 0;
+}
+
+.hit-score {
+  font-size: 12px;
+  color: var(--ys-brand);
+  font-weight: 600;
+}
+
+.hit-terms {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hit-terms-label {
+  font-size: 12px;
+  color: var(--ys-ink-muted);
+}
+
+.hit-snippet {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ys-ink-secondary);
+  white-space: pre-wrap;
+}
+
+@media (hover: none) {
+  .cat-del-btn {
+    opacity: 1;
+  }
+}
+
 @media (max-width: 960px) {
   .kb-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 540px) {
+  .form-row-2,
+  .debug-metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+  .form-row-2 {
     grid-template-columns: 1fr;
   }
 }

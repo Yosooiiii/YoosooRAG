@@ -79,6 +79,14 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+.ys-page,
+.ys-surface,
+.ys-surface-pad,
+.ys-table-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .ys-page {
   display: flex;
   flex-direction: column;
@@ -97,6 +105,17 @@ body,
   border: 1px solid var(--ys-border);
   border-radius: var(--ys-radius-card);
   padding: 18px 20px;
+}
+
+.ys-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.ys-pagination-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 14px;
 }
 
 .ys-toolbar {

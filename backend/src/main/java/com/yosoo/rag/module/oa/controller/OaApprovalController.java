@@ -3,6 +3,7 @@ package com.yosoo.rag.module.oa.controller;
 import com.yosoo.rag.common.api.Result;
 import com.yosoo.rag.common.security.SecurityContextHelper;
 import com.yosoo.rag.module.oa.dto.ApprovalTaskVO;
+import com.yosoo.rag.module.oa.dto.BatchCompleteRequest;
 import com.yosoo.rag.module.oa.dto.CompleteTaskRequest;
 import com.yosoo.rag.module.oa.dto.ProcessTimelineVO;
 import com.yosoo.rag.module.oa.dto.SubmitApprovalRequest;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 @Tag(name = "4. OA 审批流与 AI 合规预审 (Flowable 7)")
 @RestController
@@ -30,7 +32,7 @@ public class OaApprovalController {
 
     private final OaApprovalService approvalService;
 
-    @Operation(summary = "发起审批单（支持差旅报销 / 请假 / 采购）")
+    @Operation(summary = "发起审批单（支持差旅报销 / 请假 / 采购 / 合同用印）")
     @PostMapping
     public Result<OaApprovalOrder> submit(@Valid @RequestBody SubmitApprovalRequest request) {
         return Result.ok(approvalService.submitOrder(request, SecurityContextHelper.getCurrentUser()));
@@ -81,6 +83,12 @@ public class OaApprovalController {
     public Result<OaApprovalOrder> complete(@PathVariable String taskId,
                                             @Valid @RequestBody CompleteTaskRequest request) {
         return Result.ok(approvalService.completeTask(taskId, request, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "批量办理审批任务（同意 / 驳回）")
+    @PostMapping("/tasks/batch-complete")
+    public Result<Map<String, Object>> batchComplete(@Valid @RequestBody BatchCompleteRequest request) {
+        return Result.ok(approvalService.batchCompleteTasks(request, SecurityContextHelper.getCurrentUser()));
     }
 
     @Operation(summary = "转交审批任务")

@@ -53,3 +53,19 @@ INSERT INTO kb_chunk (id, doc_id, category_id, dept_id, visibility, chunk_index,
     (5, 3, 3, 4, 'PUBLIC', 0, '第2.1条 采购比价与审批：单次办公或研发设备采购金额在 3000 元以内需说明用途并由部门经理与财务复核；超过 3000 元须在事由中列明至少两家供应商比价说明，单笔超 10000 元须走正式招采合同评审。', 97),
     (6, 4, 4, 3, 'DEPT',   0, '财务部内部密级文档：大额对公转账超过 50 万元必须执行财务 U-Key 双人复核、银企直连二次校验与资金总监书面授权，本细则仅限计划财务部与系统管理员查阅，严禁对外部门扩散。', 87);
 ALTER TABLE kb_chunk ALTER COLUMN id RESTART WITH 10;
+
+INSERT INTO rag_prompt_template (id, name, category, description, prompt_template, is_system, usage_count, creator_id) VALUES
+    (1, '差旅住宿标准速查', 'FINANCE', '按城市级别快速查询住宿报销上限与超标流程', '请列出公司一线城市、新一线（青岛/济南）及其他地级市的住宿费标准，以及单笔超过5000元的审批要求。', TRUE, 12, 1),
+    (2, '请假与病假审批核对', 'HR', '确认年假、事假、病假的分级审批节点与证明材料', '请问连续请假4天需要经过哪些审批节点？如果请3天病假需要准备什么医院证明？', TRUE, 9, 1),
+    (3, '设备采购比价规范', 'PROCUREMENT', '查询采购金额分档、比价单及合同评审要求', '研发部打算采购金额在4500元左右的办公设备，按照公司规范是否需要供应商比价单？审批链路是什么？', TRUE, 7, 1),
+    (4, '合同付款风险审查', 'LEGAL', '识别付款比例、违约金与验收条款合规性', '请帮我核对以下合同付款与违约条款是否存在资金风险，并对照公司财务与采购规范给出修改建议：\n', TRUE, 5, 1),
+    (5, '对话发起报销草稿', 'OA_ACTION', '用自然语言一键提取差旅报销表单', '我本周去青岛客户现场调研住了2晚，酒店费用1180元，请帮我整理报销申请单并核对是否超标。', TRUE, 15, 1),
+    (6, '跨部门机密隔离验证', 'SECURITY', '测试当前账号 ACL 权限对财务保密细则的隔离效果', '财务部大额对公转账超过50万元的 U-Key 双人复核细则具体是怎么规定的？', TRUE, 6, 1);
+ALTER TABLE rag_prompt_template ALTER COLUMN id RESTART WITH 20;
+
+INSERT INTO sys_notification (id, user_id, type, title, content, biz_type, is_read) VALUES
+    (1, 1, 'SYSTEM', '欢迎使用 YoosooRAG V3 企业工作台', '系统已就绪：已加载 4 套 Flowable 审批流程、4 份企业示范制度与 6 条快捷 Prompt 模板。', 'SYSTEM', FALSE),
+    (2, 2, 'SYSTEM', '部门审批待办提醒已启用', '员工提交报销、请假、采购或合同申请时，AI 将先完成合规预审并推送通知至您的收件箱。', 'SYSTEM', FALSE),
+    (3, 3, 'SYSTEM', '财务风控自动路由已启用', '单笔超额或被 AI 标记为 HIGH 风险的单据将在经理同意后自动路由至财务复核。', 'SYSTEM', FALSE),
+    (4, 4, 'SYSTEM', '试试 AI 对话一键发起审批', '在 AI 制度问答页面输入出差或请假需求，点击「AI 识别为审批单」即可自动填单发起。', 'SYSTEM', FALSE);
+ALTER TABLE sys_notification ALTER COLUMN id RESTART WITH 20;

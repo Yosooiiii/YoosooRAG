@@ -17,5 +17,6 @@ public class RagMessage {
     private String role;
     private String content;
     private String citationsJson;
+    private String feedback;
     private LocalDateTime createdAt;
 }

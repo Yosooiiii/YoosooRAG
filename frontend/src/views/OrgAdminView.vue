@@ -56,51 +56,52 @@
 
         <t-skeleton v-if="loadingUsers && !users.length" animation="flashed" :row-col="[{ height: '42px' }, { height: '42px' }, { height: '42px' }]" />
 
-        <t-table
-          v-else-if="users.length > 0"
-          row-key="id"
-          :data="users"
-          :columns="userColumns"
-          :loading="loadingUsers"
-          hover
-          size="medium"
-        >
-          <template #username="{ row }">
-            <span class="mono">{{ row.username }}</span>
-          </template>
-          <template #roleCode="{ row }">
-            <t-tag
-              size="small"
-              variant="light"
-              :theme="row.roleCode === 'ADMIN' ? 'danger' : row.roleCode === 'MANAGER' ? 'primary' : row.roleCode === 'FINANCE' ? 'warning' : 'default'"
-            >
-              {{ roleLabel(row.roleCode) }}
-            </t-tag>
-          </template>
-          <template #enabled="{ row }">
-            <t-switch
-              :value="row.enabled"
-              :disabled="!authStore.isAdmin || row.username === 'admin'"
-              size="small"
-              @change="(v: unknown) => toggleUserEnabled(row, Boolean(v))"
-            />
-          </template>
-          <template #createdAt="{ row }">
-            <span class="mono time-cell">{{ formatDateTime(row.createdAt) }}</span>
-          </template>
-          <template #op="{ row }">
-            <div v-if="authStore.isAdmin" class="op-actions">
-              <t-link theme="primary" hover="color" @click="openUserDrawer(row)">编辑</t-link>
-              <t-popconfirm content="将重置该用户密码为默认 123456，确认执行？" @confirm="resetPassword(row)">
-                <t-link theme="warning" hover="color">重置密码</t-link>
-              </t-popconfirm>
-              <t-popconfirm v-if="row.username !== 'admin'" content="确认删除该成员账号？" @confirm="deleteUser(row.id)">
-                <t-link theme="danger" hover="color">删除</t-link>
-              </t-popconfirm>
-            </div>
-            <span v-else class="read-only-tag">只读</span>
-          </template>
-        </t-table>
+        <div v-else-if="users.length > 0" class="ys-table-wrap">
+          <t-table
+            row-key="id"
+            :data="users"
+            :columns="userColumns"
+            :loading="loadingUsers"
+            hover
+            size="medium"
+          >
+            <template #username="{ row }">
+              <span class="mono">{{ row.username }}</span>
+            </template>
+            <template #roleCode="{ row }">
+              <t-tag
+                size="small"
+                variant="light"
+                :theme="row.roleCode === 'ADMIN' ? 'danger' : row.roleCode === 'MANAGER' ? 'primary' : row.roleCode === 'FINANCE' ? 'warning' : 'default'"
+              >
+                {{ roleLabel(row.roleCode) }}
+              </t-tag>
+            </template>
+            <template #enabled="{ row }">
+              <t-switch
+                :value="row.enabled"
+                :disabled="!authStore.isAdmin || row.username === 'admin'"
+                size="small"
+                @change="(v: unknown) => toggleUserEnabled(row, Boolean(v))"
+              />
+            </template>
+            <template #createdAt="{ row }">
+              <span class="mono time-cell">{{ formatDateTime(row.createdAt) }}</span>
+            </template>
+            <template #op="{ row }">
+              <div v-if="authStore.isAdmin" class="op-actions">
+                <t-link theme="primary" hover="color" @click="openUserDrawer(row)">编辑</t-link>
+                <t-popconfirm content="将重置该用户密码为默认 123456，确认执行？" @confirm="resetPassword(row)">
+                  <t-link theme="warning" hover="color">重置密码</t-link>
+                </t-popconfirm>
+                <t-popconfirm v-if="row.username !== 'admin'" content="确认删除该成员账号？" @confirm="deleteUser(row.id)">
+                  <t-link theme="danger" hover="color">删除</t-link>
+                </t-popconfirm>
+              </div>
+              <span v-else class="read-only-tag">只读</span>
+            </template>
+          </t-table>
+        </div>
 
         <div v-else class="ys-empty">
           <div class="ys-empty-icon"><UsergroupIcon size="20px" /></div>
@@ -112,34 +113,35 @@
       <template v-else>
         <t-skeleton v-if="loadingDepts && !depts.length" animation="flashed" :row-col="[{ height: '42px' }, { height: '42px' }]" />
 
-        <t-table
-          v-else-if="depts.length > 0"
-          row-key="id"
-          :data="depts"
-          :columns="deptColumns"
-          :loading="loadingDepts"
-          hover
-          size="medium"
-        >
-          <template #deptCode="{ row }">
-            <span class="mono">{{ row.deptCode }}</span>
-          </template>
-          <template #parentId="{ row }">
-            <span>{{ deptName(row.parentId) }}</span>
-          </template>
-          <template #sortOrder="{ row }">
-            <span class="tabular-nums">{{ row.sortOrder ?? 0 }}</span>
-          </template>
-          <template #op="{ row }">
-            <div v-if="authStore.isAdmin" class="op-actions">
-              <t-link theme="primary" hover="color" @click="openDeptDrawer(row)">编辑</t-link>
-              <t-popconfirm content="确认删除该部门？部门下存在成员或文档时将阻止删除。" @confirm="deleteDept(row.id)">
-                <t-link theme="danger" hover="color">删除</t-link>
-              </t-popconfirm>
-            </div>
-            <span v-else class="read-only-tag">只读</span>
-          </template>
-        </t-table>
+        <div v-else-if="depts.length > 0" class="ys-table-wrap">
+          <t-table
+            row-key="id"
+            :data="depts"
+            :columns="deptColumns"
+            :loading="loadingDepts"
+            hover
+            size="medium"
+          >
+            <template #deptCode="{ row }">
+              <span class="mono">{{ row.deptCode }}</span>
+            </template>
+            <template #parentId="{ row }">
+              <span>{{ deptName(row.parentId) }}</span>
+            </template>
+            <template #sortOrder="{ row }">
+              <span class="tabular-nums">{{ row.sortOrder ?? 0 }}</span>
+            </template>
+            <template #op="{ row }">
+              <div v-if="authStore.isAdmin" class="op-actions">
+                <t-link theme="primary" hover="color" @click="openDeptDrawer(row)">编辑</t-link>
+                <t-popconfirm content="确认删除该部门？部门下存在成员或文档时将阻止删除。" @confirm="deleteDept(row.id)">
+                  <t-link theme="danger" hover="color">删除</t-link>
+                </t-popconfirm>
+              </div>
+              <span v-else class="read-only-tag">只读</span>
+            </template>
+          </t-table>
+        </div>
 
         <div v-else class="ys-empty">
           <div class="ys-empty-icon"><FolderIcon size="20px" /></div>
@@ -149,7 +151,7 @@
       </template>
     </section>
 
-    <t-drawer v-model:visible="userDrawerVisible" :header="editingUserId ? '编辑成员账号' : '新增成员账号'" size="460px">
+    <t-drawer v-model:visible="userDrawerVisible" :header="editingUserId ? '编辑成员账号' : '新增成员账号'" size="460px" :close-btn="true">
       <t-form label-align="top" class="drawer-form">
         <t-form-item label="登录用户名">
           <t-input v-model="userForm.username" :disabled="Boolean(editingUserId)" placeholder="英文字母或数字，如 li_ming" />
@@ -196,7 +198,7 @@
       </template>
     </t-drawer>
 
-    <t-drawer v-model:visible="deptDrawerVisible" :header="editingDeptId ? '编辑部门信息' : '新增组织部门'" size="440px">
+    <t-drawer v-model:visible="deptDrawerVisible" :header="editingDeptId ? '编辑部门信息' : '新增组织部门'" size="440px" :close-btn="true">
       <t-form label-align="top" class="drawer-form">
         <t-form-item label="上级部门">
           <t-select v-model="deptForm.parentId">
@@ -220,7 +222,7 @@
             <t-input v-model="deptForm.leaderName" placeholder="负责人姓名" />
           </t-form-item>
           <t-form-item label="排序权重">
-            <t-input-number v-model="deptForm.sortOrder" :min="0" :max="999" style="width: 100%" />
+            <t-input-number v-model="deptForm.sortOrder" theme="normal" :min="0" :max="999" style="width: 100%" />
           </t-form-item>
         </div>
       </t-form>
@@ -283,22 +285,22 @@ const deptForm = reactive({
 })
 
 const userColumns: PrimaryTableCol<UserVO>[] = [
-  { colKey: 'username', title: '用户名', width: 120 },
-  { colKey: 'nickname', title: '姓名', width: 120 },
-  { colKey: 'deptName', title: '所属部门', minWidth: 150 },
+  { colKey: 'username', title: '用户名', width: 128, ellipsis: true },
+  { colKey: 'nickname', title: '姓名', width: 128, ellipsis: true },
+  { colKey: 'deptName', title: '所属部门', minWidth: 150, ellipsis: true },
   { colKey: 'roleCode', title: '角色', width: 118 },
-  { colKey: 'email', title: '邮箱', minWidth: 160, ellipsis: true },
+  { colKey: 'email', title: '邮箱', minWidth: 170, ellipsis: true },
   { colKey: 'enabled', title: '状态', width: 84 },
-  { colKey: 'createdAt', title: '创建时间', width: 150 },
-  { colKey: 'op', title: '操作', width: 176, fixed: 'right' }
+  { colKey: 'createdAt', title: '创建时间', width: 156 },
+  { colKey: 'op', title: '操作', width: 180, fixed: 'right' }
 ]
 
 const deptColumns: PrimaryTableCol<SysDept>[] = [
-  { colKey: 'deptName', title: '部门名称', minWidth: 180 },
-  { colKey: 'deptCode', title: '部门编码', width: 140 },
-  { colKey: 'parentId', title: '上级部门', minWidth: 150 },
-  { colKey: 'leaderName', title: '负责人', width: 120 },
-  { colKey: 'sortOrder', title: '排序', width: 80, align: 'right' },
+  { colKey: 'deptName', title: '部门名称', minWidth: 180, ellipsis: true },
+  { colKey: 'deptCode', title: '部门编码', width: 148, ellipsis: true },
+  { colKey: 'parentId', title: '上级部门', minWidth: 150, ellipsis: true },
+  { colKey: 'leaderName', title: '负责人', width: 120, ellipsis: true },
+  { colKey: 'sortOrder', title: '排序', width: 84, align: 'right' },
   { colKey: 'op', title: '操作', width: 132, fixed: 'right' }
 ]
 
@@ -512,7 +514,7 @@ onMounted(async () => {
 
 .form-row-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -520,5 +522,11 @@ onMounted(async () => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+@media (max-width: 540px) {
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

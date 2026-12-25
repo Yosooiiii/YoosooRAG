@@ -7,18 +7,25 @@ import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.module.audit.dto.ComplianceAuditResult;
 import com.yosoo.rag.module.audit.service.AiComplianceAuditService;
 import com.yosoo.rag.module.oa.dto.ApprovalTaskVO;
+import com.yosoo.rag.module.oa.dto.BatchCompleteRequest;
 import com.yosoo.rag.module.oa.dto.CompleteTaskRequest;
+import com.yosoo.rag.module.oa.dto.ProcessDefinitionVO;
 import com.yosoo.rag.module.oa.dto.ProcessTimelineVO;
 import com.yosoo.rag.module.oa.dto.SubmitApprovalRequest;
 import com.yosoo.rag.module.oa.dto.TransferTaskRequest;
 import com.yosoo.rag.module.oa.entity.OaApprovalOrder;
 import com.yosoo.rag.module.oa.mapper.OaApprovalOrderMapper;
+import com.yosoo.rag.module.system.entity.SysUser;
+import com.yosoo.rag.module.system.mapper.SysUserMapper;
 import com.yosoo.rag.module.system.service.AuditLogService;
+import com.yosoo.rag.module.system.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import org.flowable.engine.HistoryService;
+import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
 import org.flowable.engine.history.HistoricActivityInstance;
+import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.task.Comment;
 import org.flowable.task.api.Task;
@@ -47,11 +54,14 @@ public class OaApprovalService {
     private static final DateTimeFormatter CSV_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final OaApprovalOrderMapper orderMapper;
+    private final SysUserMapper userMapper;
+    private final RepositoryService repositoryService;
     private final RuntimeService runtimeService;
     private final TaskService taskService;
     private final HistoryService historyService;
     private final AiComplianceAuditService auditService;
     private final AuditLogService auditLogService;
+    private final NotificationService notificationService;
 
     @Transactional(rollbackFor = Exception.class)
     public OaApprovalOrder submitOrder(SubmitApprovalRequest req, LoginUser user) {
@@ -59,7 +69,7 @@ public class OaApprovalService {
         String processKey = resolveProcessKey(bizType);
 
         BigDecimal amount = req.getAmount() != null ? req.getAmount() : BigDecimal.ZERO;
-        if (!"LEAVE".equals(bizType) && amount.compareTo(BigDecimal.ZERO) <= 0) {
+        if (("EXPENSE".equals(bizType) || "PURCHASE".equals(bizType)) && amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "报销与采购单据申请金额必须大于 0");
         }
 
@@ -109,6 +119,25 @@ public class OaApprovalService {
                 String.format("提交%s审批单：%s，金额=%s，天数=%d，AI风险=%s",
                         bizType, updated.getTitle(), amount.toPlainString(), days, updated.getAiRiskLevel())
         );
+
+        notificationService.notifyRole(
+                "MANAGER",
+                "APPROVAL_TODO",
+                "新审批待办: " + updated.getTitle(),
+                String.format("%s 提交了 %s 审批单（%s），当前节点：%s，AI风险：%s",
+                        updated.getApplicantName(), bizType, updated.getOrderNo(),
+                        updated.getCurrentNode(), updated.getAiRiskLevel()),
+                "OA_ORDER",
+                updated.getId()
+        );
+        if ("HIGH".equalsIgnoreCase(updated.getAiRiskLevel())) {
+            String riskTitle = "高风险单据预警: " + updated.getTitle();
+            String riskContent = String.format("单号 %s（%s）触发 AI 高风险预警：%s",
+                    updated.getOrderNo(), bizType,
+                    StringUtils.hasText(updated.getAiAuditSummary()) ? updated.getAiAuditSummary() : "请重点复核合规风险");
+            notificationService.notifyRole("ADMIN", "RISK_ALERT", riskTitle, riskContent, "OA_ORDER", updated.getId());
+            notificationService.notifyRole("FINANCE", "RISK_ALERT", riskTitle, riskContent, "OA_ORDER", updated.getId());
+        }
         return updated;
     }
 
@@ -273,7 +302,65 @@ public class OaApprovalService {
                 user, "OA", approved ? "APPROVE_TASK" : "REJECT_TASK", order.getOrderNo(),
                 String.format("节点=%s, 结果=%s, 意见=%s", task.getName(), approved ? "通过" : "驳回", commentText)
         );
+
+        if (remaining == null) {
+            String resultLabel = approved ? "已通过" : "已驳回";
+            notificationService.notifyUser(
+                    order.getApplicantId(),
+                    "APPROVAL_RESULT",
+                    "审批" + resultLabel + ": " + order.getTitle(),
+                    String.format("您的审批单 %s（%s）%s，处理意见：%s",
+                            order.getOrderNo(), order.getBizType(), resultLabel, commentText),
+                    "OA_ORDER",
+                    order.getId()
+            );
+        } else if (StringUtils.hasText(order.getCurrentNode())) {
+            String nextNode = order.getCurrentNode();
+            String todoTitle = "新审批待办: " + order.getTitle();
+            String todoContent = String.format("审批单 %s（%s）已流转至【%s】，请及时处理。",
+                    order.getOrderNo(), order.getBizType(), nextNode);
+            if (nextNode.contains("财务部")) {
+                notificationService.notifyRole("FINANCE", "APPROVAL_TODO", todoTitle, todoContent, "OA_ORDER", order.getId());
+            } else if (nextNode.contains("综合管理部")) {
+                notificationService.notifyRole("ADMIN", "APPROVAL_TODO", todoTitle, todoContent, "OA_ORDER", order.getId());
+            }
+        }
         return order;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> batchCompleteTasks(BatchCompleteRequest req, LoginUser user) {
+        int processed = 0;
+        for (String taskId : req.getTaskIds()) {
+            if (!StringUtils.hasText(taskId)) {
+                continue;
+            }
+            CompleteTaskRequest itemReq = new CompleteTaskRequest();
+            itemReq.setApproved(req.getApproved());
+            itemReq.setComment(req.getComment());
+            completeTask(taskId.trim(), itemReq, user);
+            processed++;
+        }
+        return Map.of("processed", processed);
+    }
+
+    public List<ProcessDefinitionVO> listProcessDefinitions() {
+        List<ProcessDefinition> definitions = repositoryService.createProcessDefinitionQuery()
+                .latestVersion()
+                .orderByProcessDefinitionKey().asc()
+                .list();
+        return definitions.stream()
+                .map(def -> ProcessDefinitionVO.builder()
+                        .id(def.getId())
+                        .key(def.getKey())
+                        .name(def.getName())
+                        .version(def.getVersion())
+                        .deploymentId(def.getDeploymentId())
+                        .activeInstances(runtimeService.createProcessInstanceQuery()
+                                .processDefinitionKey(def.getKey())
+                                .count())
+                        .build())
+                .toList();
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -284,10 +371,11 @@ public class OaApprovalService {
         }
 
         String procInstId = task.getProcessInstanceId();
-        taskService.setAssignee(taskId, req.getTargetUsername().trim());
+        String targetUsername = req.getTargetUsername().trim();
+        taskService.setAssignee(taskId, targetUsername);
 
         String displayName = StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername();
-        String note = displayName + " 转交任务给 " + req.getTargetUsername().trim()
+        String note = displayName + " 转交任务给 " + targetUsername
                 + (StringUtils.hasText(req.getComment()) ? "（" + req.getComment().trim() + "）" : "");
         taskService.addComment(taskId, procInstId, note);
 
@@ -295,6 +383,24 @@ public class OaApprovalService {
                 new LambdaQueryWrapper<OaApprovalOrder>().eq(OaApprovalOrder::getProcessInstanceId, procInstId)
         );
         auditLogService.record(user, "OA", "TRANSFER_TASK", order != null ? order.getOrderNo() : taskId, note);
+
+        SysUser targetUser = userMapper.selectOne(
+                new LambdaQueryWrapper<SysUser>().eq(SysUser::getUsername, targetUsername)
+        );
+        if (targetUser != null) {
+            String title = "收到转交审批: " + (order != null ? order.getTitle() : task.getName());
+            String content = order != null
+                    ? String.format("%s（单号：%s，节点：%s）", note, order.getOrderNo(), task.getName())
+                    : note;
+            notificationService.notifyUser(
+                    targetUser.getId(),
+                    "APPROVAL_TODO",
+                    title,
+                    content,
+                    "OA_ORDER",
+                    order != null ? order.getId() : null
+            );
+        }
         return order;
     }
 
@@ -406,6 +512,7 @@ public class OaApprovalService {
             case "EXPENSE" -> "expenseApprovalProcess";
             case "LEAVE" -> "leaveApprovalProcess";
             case "PURCHASE" -> "purchaseApprovalProcess";
+            case "CONTRACT" -> "contractApprovalProcess";
             default -> throw new BusinessException(ErrorCode.BAD_REQUEST, "不支持的审批业务类型: " + bizType);
         };
     }

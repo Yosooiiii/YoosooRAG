@@ -19,5 +19,6 @@ public class RagMessageVO {
     private String role;
     private String content;
     private List<RagCitation> citations;
+    private String feedback;
     private LocalDateTime createdAt;
 }

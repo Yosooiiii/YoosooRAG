@@ -65,15 +65,36 @@
     <section class="ys-surface chat-main">
       <header class="chat-head">
         <div class="chat-head-left">
+          <t-button size="small" variant="outline" class="mobile-session-btn" @click="mobileSessionDrawer = true">
+            <template #icon><ViewListIcon /></template>
+            会话 ({{ sessions.length }})
+          </t-button>
           <h2 class="chat-head-title">{{ activeSessionTitle }}</h2>
           <t-tag v-if="selectedCategoryId" size="small" variant="light" theme="primary">
             限定：{{ categoryName(selectedCategoryId) }}
           </t-tag>
           <t-tag v-else size="small" variant="light">ACL 全授权制度库</t-tag>
         </div>
-        <span class="chat-acl-note">
-          当前权限：{{ authStore.user?.deptName }} · {{ roleLabel(authStore.user?.roleCode) }}
-        </span>
+
+        <div class="chat-head-right">
+          <t-button size="small" variant="outline" @click="openPromptDrawer">
+            <template #icon><CatalogIcon /></template>
+            Prompt 模板库
+          </t-button>
+          <t-button
+            v-if="activeSessionId"
+            size="small"
+            variant="outline"
+            :loading="exportingMd"
+            @click="exportSessionMd"
+          >
+            <template #icon><DownloadIcon /></template>
+            导出 Markdown
+          </t-button>
+          <span class="chat-acl-note">
+            权限：{{ authStore.user?.deptName }} · {{ roleLabel(authStore.user?.roleCode) }}
+          </span>
+        </div>
       </header>
 
       <div ref="msgScrollRef" class="chat-messages">
@@ -133,6 +154,29 @@
                     <template #icon><FilePasteIcon size="14px" /></template>
                     按此生成审批单
                   </t-button>
+
+                  <template v-if="msg.id">
+                    <t-button
+                      size="small"
+                      variant="text"
+                      :theme="msg.feedback === 'UP' ? 'primary' : 'default'"
+                      aria-label="点赞"
+                      @click="toggleFeedback(msg, 'UP')"
+                    >
+                      <template #icon><ThumbUpIcon size="14px" /></template>
+                      有帮助
+                    </t-button>
+                    <t-button
+                      size="small"
+                      variant="text"
+                      :theme="msg.feedback === 'DOWN' ? 'danger' : 'default'"
+                      aria-label="点踩"
+                      @click="toggleFeedback(msg, 'DOWN')"
+                    >
+                      <template #icon><ThumbDownIcon size="14px" /></template>
+                      待改进
+                    </t-button>
+                  </template>
                 </div>
               </template>
             </div>
@@ -155,11 +199,13 @@
             <t-option value="EXPENSE" label="差旅报销" />
             <t-option value="LEAVE" label="考勤请假" />
             <t-option value="PURCHASE" label="物资采购" />
+            <t-option value="CONTRACT" label="合同用印" />
           </t-select>
           <t-input v-model="draftForm.title" size="small" placeholder="审批标题" />
           <t-input-number
             v-if="draftForm.bizType !== 'LEAVE'"
             v-model="draftForm.amount"
+            theme="normal"
             size="small"
             :min="0"
             :decimal-places="2"
@@ -180,14 +226,15 @@
             placeholder="出差城市（如 上海）"
           />
           <t-input
-            v-else-if="draftForm.bizType === 'PURCHASE'"
+            v-else-if="draftForm.bizType === 'PURCHASE' || draftForm.bizType === 'CONTRACT'"
             v-model="draftForm.itemSpec"
             size="small"
-            placeholder="采购规格数量"
+            :placeholder="draftForm.bizType === 'CONTRACT' ? '合同对方与付款条款' : '采购规格数量'"
           />
           <t-input-number
-            v-if="draftForm.bizType !== 'PURCHASE'"
+            v-if="draftForm.bizType === 'EXPENSE' || draftForm.bizType === 'LEAVE'"
             v-model="draftForm.days"
+            theme="normal"
             size="small"
             :min="1"
             suffix="天"
@@ -238,9 +285,119 @@
     </section>
 
     <t-drawer
+      v-model:visible="mobileSessionDrawer"
+      header="历史对话与检索范围"
+      placement="left"
+      size="300px"
+      :close-btn="true"
+      :footer="false"
+    >
+      <div class="mobile-rail-body">
+        <t-button theme="primary" block @click="startNewSession(); mobileSessionDrawer = false">
+          <template #icon><AddIcon /></template>
+          新建制度对话
+        </t-button>
+
+        <div class="scope-box">
+          <label class="scope-label">检索范围</label>
+          <t-select v-model="selectedCategoryId" size="small" clearable placeholder="全部授权分类">
+            <t-option v-for="c in categories" :key="c.id" :value="c.id" :label="c.name" />
+          </t-select>
+        </div>
+
+        <div class="mobile-session-list">
+          <div
+            v-for="s in sessions"
+            :key="s.id"
+            class="session-row"
+            :class="{ active: activeSessionId === s.id }"
+            @click="selectSession(s); mobileSessionDrawer = false"
+          >
+            <ChatMessageIcon size="15px" class="session-icon" />
+            <span class="session-title">{{ s.title }}</span>
+            <t-popconfirm content="确认删除该对话？" @confirm="removeSession(s.id)">
+              <t-button size="small" variant="text" theme="danger" shape="square" @click.stop>
+                <template #icon><DeleteIcon size="13px" /></template>
+              </t-button>
+            </t-popconfirm>
+          </div>
+        </div>
+      </div>
+    </t-drawer>
+
+    <t-drawer
+      v-model:visible="promptDrawerVisible"
+      header="企业 Prompt 模板库"
+      size="480px"
+      :close-btn="true"
+      :footer="false"
+    >
+      <div class="prompt-lib">
+        <div class="prompt-lib-head">
+          <span class="prompt-lib-desc">点击任意模板即可一键填充到输入框，支持自定义常用合规问询模板。</span>
+          <t-button size="small" theme="primary" variant="outline" @click="showPromptForm = !showPromptForm">
+            <template #icon><AddIcon /></template>
+            {{ showPromptForm ? '收起表单' : '新增模板' }}
+          </t-button>
+        </div>
+
+        <div v-if="showPromptForm" class="prompt-create-box">
+          <t-input v-model="promptForm.name" size="small" placeholder="模板名称，如：合同付款风险自检" />
+          <div class="form-row-2">
+            <t-input v-model="promptForm.category" size="small" placeholder="分类标签，如：财务 / 法务" />
+            <t-input v-model="promptForm.description" size="small" placeholder="适用场景说明（可选）" />
+          </div>
+          <t-textarea
+            v-model="promptForm.promptTemplate"
+            :autosize="{ minRows: 3, maxRows: 6 }"
+            placeholder="请输入提示词正文..."
+          />
+          <div class="prompt-form-ops">
+            <t-button size="small" variant="outline" @click="showPromptForm = false">取消</t-button>
+            <t-button size="small" theme="primary" :loading="savingPrompt" @click="createPrompt">保存模板</t-button>
+          </div>
+        </div>
+
+        <t-skeleton v-if="loadingPrompts" animation="flashed" :row-col="[{ height: '64px' }, { height: '64px' }]" />
+
+        <div v-else-if="prompts.length > 0" class="prompt-cards">
+          <div v-for="p in prompts" :key="p.id" class="prompt-card" @click="applyPromptTemplate(p)">
+            <div class="prompt-card-top">
+              <div class="prompt-card-title">
+                <strong>{{ p.name }}</strong>
+                <t-tag v-if="p.category" size="small" variant="light" theme="primary">{{ p.category }}</t-tag>
+                <t-tag v-if="p.isSystem" size="small" variant="outline">系统内置</t-tag>
+              </div>
+              <div class="prompt-card-right" @click.stop>
+                <span class="tabular-nums prompt-use-cnt">{{ p.usageCount ?? 0 }} 次</span>
+                <t-popconfirm
+                  v-if="!p.isSystem || authStore.isAdmin"
+                  content="确认删除该 Prompt 模板？"
+                  @confirm="deletePrompt(p.id)"
+                >
+                  <t-button size="small" variant="text" theme="danger" shape="square">
+                    <template #icon><DeleteIcon size="13px" /></template>
+                  </t-button>
+                </t-popconfirm>
+              </div>
+            </div>
+            <p v-if="p.description" class="prompt-card-desc">{{ p.description }}</p>
+            <p class="prompt-card-text">{{ p.promptTemplate }}</p>
+          </div>
+        </div>
+
+        <div v-else class="ys-empty">
+          <p class="ys-empty-title">暂无 Prompt 模板</p>
+          <p class="ys-empty-desc">点击右上角「新增模板」创建常用企业制度查询指令。</p>
+        </div>
+      </div>
+    </t-drawer>
+
+    <t-drawer
       v-model:visible="citationDrawerVisible"
       header="引用依据原文"
       size="460px"
+      :close-btn="true"
       :footer="false"
     >
       <div v-if="activeCitation" class="evidence-body">
@@ -281,18 +438,31 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import {
   AddIcon,
   BookOpenIcon,
+  CatalogIcon,
   ChatMessageIcon,
   CopyIcon,
   DeleteIcon,
+  DownloadIcon,
   EditIcon,
   FilePasteIcon,
   SendIcon,
   StopCircleIcon,
-  TaskCheckedIcon
+  TaskCheckedIcon,
+  ThumbDownIcon,
+  ThumbUpIcon,
+  ViewListIcon
 } from 'tdesign-icons-vue-next'
 import request, { API_BASE_URL, type ApiResult } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
-import type { KbCategory, OaApprovalOrder, OaDraftExtractVO, RagCitation, RagMessageVO, RagSession } from '@/types/api'
+import type {
+  KbCategory,
+  OaApprovalOrder,
+  OaDraftExtractVO,
+  RagCitation,
+  RagMessageVO,
+  RagPromptTemplate,
+  RagSession
+} from '@/types/api'
 import { roleLabel, visibilityLabel } from '@/utils/format'
 
 marked.setOptions({ breaks: true, gfm: true })
@@ -309,14 +479,28 @@ const messages = ref<RagMessageVO[]>([])
 const loadingSessions = ref(false)
 const loadingMessages = ref(false)
 const streaming = ref(false)
+const exportingMd = ref(false)
 const question = ref('')
 const msgScrollRef = ref<HTMLElement | null>(null)
+const mobileSessionDrawer = ref(false)
 
 const renamingId = ref<number | null>(null)
 const renameTitle = ref('')
 
 const citationDrawerVisible = ref(false)
 const activeCitation = ref<RagCitation | null>(null)
+
+const promptDrawerVisible = ref(false)
+const loadingPrompts = ref(false)
+const showPromptForm = ref(false)
+const savingPrompt = ref(false)
+const prompts = ref<RagPromptTemplate[]>([])
+const promptForm = reactive({
+  name: '',
+  category: '通用问答',
+  description: '',
+  promptTemplate: ''
+})
 
 const draftVisible = ref(false)
 const extractingDraft = ref(false)
@@ -393,6 +577,18 @@ async function selectSession(session: RagSession) {
   }
 }
 
+async function syncMessagesQuietly(sessionId: number) {
+  try {
+    const { data } = await request.get<ApiResult<RagMessageVO[]>>(`/rag/sessions/${sessionId}/messages`)
+    if (activeSessionId.value === sessionId && data.data && data.data.length > 0) {
+      messages.value = data.data
+      scrollToBottom()
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function startNewSession() {
   if (streaming.value) stopStream()
   activeSessionId.value = null
@@ -425,6 +621,90 @@ async function removeSession(id: number) {
     messages.value = []
   }
   MessagePlugin.success('会话已删除')
+}
+
+async function openPromptDrawer() {
+  promptDrawerVisible.value = true
+  await loadPrompts()
+}
+
+async function loadPrompts() {
+  loadingPrompts.value = true
+  try {
+    const { data } = await request.get<ApiResult<RagPromptTemplate[]>>('/rag/prompts')
+    prompts.value = data.data || []
+  } finally {
+    loadingPrompts.value = false
+  }
+}
+
+async function createPrompt() {
+  if (!promptForm.name.trim() || !promptForm.promptTemplate.trim()) {
+    MessagePlugin.warning('请填写模板名称和提示词内容')
+    return
+  }
+  savingPrompt.value = true
+  try {
+    await request.post('/rag/prompts', {
+      name: promptForm.name.trim(),
+      category: promptForm.category.trim() || '自定义',
+      description: promptForm.description.trim(),
+      promptTemplate: promptForm.promptTemplate.trim()
+    })
+    MessagePlugin.success('Prompt 模板已保存')
+    promptForm.name = ''
+    promptForm.description = ''
+    promptForm.promptTemplate = ''
+    showPromptForm.value = false
+    await loadPrompts()
+  } finally {
+    savingPrompt.value = false
+  }
+}
+
+async function deletePrompt(id: number) {
+  await request.delete(`/rag/prompts/${id}`)
+  MessagePlugin.success('模板已删除')
+  await loadPrompts()
+}
+
+async function applyPromptTemplate(p: RagPromptTemplate) {
+  question.value = p.promptTemplate
+  promptDrawerVisible.value = false
+  try {
+    const { data } = await request.post<ApiResult<RagPromptTemplate>>(`/rag/prompts/${p.id}/use`)
+    p.usageCount = data.data.usageCount
+  } catch {
+    // ignore usage count error
+  }
+}
+
+async function toggleFeedback(msg: RagMessageVO, next: 'UP' | 'DOWN') {
+  if (!msg.id) return
+  const target = msg.feedback === next ? null : next
+  const { data } = await request.post<ApiResult<RagMessageVO>>(`/rag/messages/${msg.id}/feedback`, {
+    feedback: target
+  })
+  msg.feedback = data.data.feedback
+  MessagePlugin.success(target === 'UP' ? '已记录正向反馈' : target === 'DOWN' ? '已记录待改进反馈' : '已取消反馈')
+}
+
+async function exportSessionMd() {
+  if (!activeSessionId.value) return
+  exportingMd.value = true
+  try {
+    const res = await request.get(`/rag/sessions/${activeSessionId.value}/export`, { responseType: 'blob' })
+    const blob = new Blob([res.data], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${activeSessionTitle.value || 'rag-session'}.md`
+    a.click()
+    URL.revokeObjectURL(url)
+    MessagePlugin.success('会话 Markdown 导出已开始')
+  } finally {
+    exportingMd.value = false
+  }
 }
 
 function usePrompt(prompt: string) {
@@ -583,6 +863,9 @@ async function sendStream() {
     streaming.value = false
     abortController = null
     loadSessions(false)
+    if (activeSessionId.value) {
+      syncMessagesQuietly(activeSessionId.value)
+    }
     scrollToBottom()
   }
 }
@@ -638,9 +921,9 @@ async function submitDraftOrder() {
       title: draftForm.title.trim(),
       amount: draftForm.bizType === 'LEAVE' ? 0 : draftForm.amount,
       city: draftForm.bizType === 'EXPENSE' ? draftForm.city : null,
-      days: draftForm.bizType === 'PURCHASE' ? 1 : draftForm.days,
+      days: draftForm.bizType === 'PURCHASE' || draftForm.bizType === 'CONTRACT' ? 1 : draftForm.days,
       leaveType: draftForm.bizType === 'LEAVE' ? draftForm.leaveType : null,
-      itemSpec: draftForm.bizType === 'PURCHASE' ? draftForm.itemSpec : null,
+      itemSpec: draftForm.bizType === 'PURCHASE' || draftForm.bizType === 'CONTRACT' ? draftForm.itemSpec : null,
       reason: draftForm.reason.trim()
     })
     draftVisible.value = false
@@ -661,11 +944,11 @@ onBeforeUnmount(stopStream)
 
 <style scoped>
 .chat-shell {
-  height: calc(100vh - 88px);
+  height: calc(100vh - 56px - 32px);
+  min-height: 520px;
   display: grid;
   grid-template-columns: 252px minmax(0, 1fr);
   gap: 14px;
-  min-height: 520px;
 }
 
 .session-rail {
@@ -742,7 +1025,8 @@ onBeforeUnmount(stopStream)
   transition: opacity var(--ys-transition);
 }
 
-.session-row:hover .session-ops {
+.session-row:hover .session-ops,
+.session-row:focus-within .session-ops {
   opacity: 1;
 }
 
@@ -758,23 +1042,36 @@ onBeforeUnmount(stopStream)
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  min-width: 0;
 }
 
 .chat-head {
-  padding: 12px 18px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--ys-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
   flex-shrink: 0;
 }
 
 .chat-head-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+}
+
+.chat-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mobile-session-btn {
+  display: none;
 }
 
 .chat-head-title {
@@ -785,6 +1082,7 @@ onBeforeUnmount(stopStream)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 240px;
 }
 
 .chat-acl-note {
@@ -795,13 +1093,14 @@ onBeforeUnmount(stopStream)
 
 .chat-messages {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: 18px 22px;
 }
 
 .chat-welcome {
   max-width: 560px;
-  margin: 48px auto;
+  margin: 36px auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -932,12 +1231,13 @@ onBeforeUnmount(stopStream)
 .msg-tools {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-top: 8px;
 }
 
 .draft-panel {
-  margin: 0 18px 10px;
+  margin: 0 16px 10px;
   padding: 12px 14px;
   background: var(--ys-brand-soft);
   border: 1px solid #c6dcff;
@@ -945,6 +1245,7 @@ onBeforeUnmount(stopStream)
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .draft-head {
@@ -959,6 +1260,7 @@ onBeforeUnmount(stopStream)
   align-items: center;
   gap: 8px;
   font-size: 13px;
+  flex-wrap: wrap;
 }
 
 .draft-icon {
@@ -987,19 +1289,21 @@ onBeforeUnmount(stopStream)
 }
 
 .composer {
-  padding: 12px 18px 14px;
+  padding: 12px 16px 14px;
   border-top: 1px solid var(--ys-border);
   display: flex;
   flex-direction: column;
   gap: 10px;
   background: var(--ys-bg-surface);
+  flex-shrink: 0;
 }
 
 .composer-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .composer-right {
@@ -1011,6 +1315,121 @@ onBeforeUnmount(stopStream)
 .composer-hint {
   font-size: 12px;
   color: var(--ys-ink-muted);
+}
+
+.mobile-rail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mobile-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.prompt-lib {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.prompt-lib-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.prompt-lib-desc {
+  font-size: 12.5px;
+  color: var(--ys-ink-secondary);
+}
+
+.prompt-create-box {
+  padding: 12px;
+  background: var(--ys-bg-subtle);
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.form-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.prompt-form-ops {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.prompt-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.prompt-card {
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color var(--ys-transition), background-color var(--ys-transition);
+}
+
+.prompt-card:hover {
+  border-color: var(--ys-brand);
+  background: var(--ys-brand-soft);
+}
+
+.prompt-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.prompt-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+}
+
+.prompt-card-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.prompt-use-cnt {
+  font-size: 11.5px;
+  color: var(--ys-ink-muted);
+}
+
+.prompt-card-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ys-ink-muted);
+}
+
+.prompt-card-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ys-ink-secondary);
+  white-space: pre-wrap;
 }
 
 .evidence-body {
@@ -1049,16 +1468,35 @@ onBeforeUnmount(stopStream)
   gap: 10px;
 }
 
+@media (max-width: 1120px) {
+  .chat-acl-note {
+    display: none;
+  }
+}
+
 @media (max-width: 960px) {
   .chat-shell {
     grid-template-columns: 1fr;
-    height: auto;
+    height: calc(100vh - 56px - 24px);
+    min-height: 460px;
   }
   .session-rail {
-    max-height: 220px;
+    display: none;
+  }
+  .mobile-session-btn {
+    display: inline-flex;
   }
   .draft-grid {
     grid-template-columns: 1fr 1fr;
+  }
+  .composer-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 540px) {
+  .form-row-2 {
+    grid-template-columns: 1fr;
   }
 }
 </style>

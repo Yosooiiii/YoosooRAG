@@ -108,7 +108,47 @@ CREATE TABLE IF NOT EXISTS rag_message (
     role           VARCHAR(16) NOT NULL,
     content        TEXT        NOT NULL,
     citations_json TEXT,
+    feedback       VARCHAR(16),
     created_at     TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS sys_notification (
+    id          BIGSERIAL PRIMARY KEY,
+    user_id     BIGINT       NOT NULL REFERENCES sys_user(id) ON DELETE CASCADE,
+    type        VARCHAR(32)  NOT NULL DEFAULT 'SYSTEM',
+    title       VARCHAR(200) NOT NULL,
+    content     TEXT         NOT NULL,
+    biz_type    VARCHAR(32),
+    biz_id      BIGINT,
+    is_read     BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS rag_prompt_template (
+    id              BIGSERIAL PRIMARY KEY,
+    name            VARCHAR(100) NOT NULL,
+    category        VARCHAR(32)  NOT NULL DEFAULT 'POLICY',
+    description     VARCHAR(255),
+    prompt_template TEXT         NOT NULL,
+    is_system       BOOLEAN      NOT NULL DEFAULT FALSE,
+    usage_count     INT          NOT NULL DEFAULT 0,
+    creator_id      BIGINT,
+    created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ai_doc_draft (
+    id                BIGSERIAL PRIMARY KEY,
+    title             VARCHAR(200) NOT NULL,
+    doc_type          VARCHAR(32)  NOT NULL DEFAULT 'NOTICE',
+    prompt            TEXT,
+    content           TEXT         NOT NULL,
+    compliance_report TEXT,
+    status            VARCHAR(32)  NOT NULL DEFAULT 'DRAFT',
+    published_doc_id  BIGINT,
+    author_id         BIGINT       NOT NULL REFERENCES sys_user(id),
+    dept_id           BIGINT       NOT NULL REFERENCES sys_dept(id),
+    created_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS oa_approval_order (
@@ -201,8 +241,26 @@ INSERT INTO kb_chunk (id, doc_id, category_id, dept_id, visibility, chunk_index,
     (6, 4, 4, 3, 'DEPT',   0, '财务部内部密级文档：大额对公转账超过 50 万元必须执行财务 U-Key 双人复核、银企直连二次校验与资金总监书面授权，本细则仅限计划财务部与系统管理员查阅，严禁对外部门扩散。', 87)
 ON CONFLICT DO NOTHING;
 
+INSERT INTO rag_prompt_template (id, name, category, description, prompt_template, is_system, usage_count, creator_id) VALUES
+    (1, '差旅住宿标准速查', 'FINANCE', '按城市级别快速查询住宿报销上限与超标流程', '请列出公司一线城市、新一线（青岛/济南）及其他地级市的住宿费标准，以及单笔超过5000元的审批要求。', TRUE, 12, 1),
+    (2, '请假与病假审批核对', 'HR', '确认年假、事假、病假的分级审批节点与证明材料', '请问连续请假4天需要经过哪些审批节点？如果请3天病假需要准备什么医院证明？', TRUE, 9, 1),
+    (3, '设备采购比价规范', 'PROCUREMENT', '查询采购金额分档、比价单及合同评审要求', '研发部打算采购金额在4500元左右的办公设备，按照公司规范是否需要供应商比价单？审批链路是什么？', TRUE, 7, 1),
+    (4, '合同付款风险审查', 'LEGAL', '识别付款比例、违约金与验收条款合规性', '请帮我核对以下合同付款与违约条款是否存在资金风险，并对照公司财务与采购规范给出修改建议：\n', TRUE, 5, 1),
+    (5, '对话发起报销草稿', 'OA_ACTION', '用自然语言一键提取差旅报销表单', '我本周去青岛客户现场调研住了2晚，酒店费用1180元，请帮我整理报销申请单并核对是否超标。', TRUE, 15, 1),
+    (6, '跨部门机密隔离验证', 'SECURITY', '测试当前账号 ACL 权限对财务保密细则的隔离效果', '财务部大额对公转账超过50万元的 U-Key 双人复核细则具体是怎么规定的？', TRUE, 6, 1)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO sys_notification (id, user_id, type, title, content, biz_type, is_read) VALUES
+    (1, 1, 'SYSTEM', '欢迎使用 YoosooRAG V3 企业工作台', '系统已就绪：已加载 4 套 Flowable 审批流程、4 份企业示范制度与 6 条快捷 Prompt 模板。', 'SYSTEM', FALSE),
+    (2, 2, 'SYSTEM', '部门审批待办提醒已启用', '员工提交报销、请假、采购或合同申请时，AI 将先完成合规预审并推送通知至您的收件箱。', 'SYSTEM', FALSE),
+    (3, 3, 'SYSTEM', '财务风控自动路由已启用', '单笔超额或被 AI 标记为 HIGH 风险的单据将在经理同意后自动路由至财务复核。', 'SYSTEM', FALSE),
+    (4, 4, 'SYSTEM', '试试 AI 对话一键发起审批', '在 AI 制度问答页面输入出差或请假需求，点击「AI 识别为审批单」即可自动填单发起。', 'SYSTEM', FALSE)
+ON CONFLICT DO NOTHING;
+
 SELECT setval('sys_dept_id_seq', COALESCE((SELECT MAX(id) FROM sys_dept), 1));
 SELECT setval('sys_user_id_seq', COALESCE((SELECT MAX(id) FROM sys_user), 1));
 SELECT setval('kb_category_id_seq', COALESCE((SELECT MAX(id) FROM kb_category), 1));
 SELECT setval('kb_document_id_seq', COALESCE((SELECT MAX(id) FROM kb_document), 1));
 SELECT setval('kb_chunk_id_seq', COALESCE((SELECT MAX(id) FROM kb_chunk), 1));
+SELECT setval('rag_prompt_template_id_seq', COALESCE((SELECT MAX(id) FROM rag_prompt_template), 1));
+SELECT setval('sys_notification_id_seq', COALESCE((SELECT MAX(id) FROM sys_notification), 1));

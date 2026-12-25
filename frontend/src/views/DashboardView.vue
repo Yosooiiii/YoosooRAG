@@ -199,35 +199,39 @@
       </div>
 
       <t-skeleton v-if="loading && !overview" animation="flashed" :row-col="[{ height: '140px' }]" />
-      <t-table
-        v-else-if="highRiskRows.length > 0"
-        row-key="id"
-        :data="highRiskRows"
-        :columns="riskColumns"
-        hover
-        size="medium"
-        @row-click="onRiskRowClick"
-      >
-        <template #bizType="{ row }">
-          <t-tag variant="light" size="small">{{ bizTypeLabel(row.bizType) }}</t-tag>
-        </template>
-        <template #amount="{ row }">
-          <span class="tabular-nums">{{ formatMoney(row.amount) }}</span>
-        </template>
-        <template #aiRiskLevel="{ row }">
-          <span class="ys-risk-pill" :class="riskMeta(row.aiRiskLevel).cls">
-            <span class="dot" />{{ riskMeta(row.aiRiskLevel).label }}
-          </span>
-        </template>
-        <template #status="{ row }">
-          <t-tag :theme="orderStatusMeta(row.status).theme" variant="light" size="small">
-            {{ orderStatusMeta(row.status).label }}
-          </t-tag>
-        </template>
-        <template #createdAt="{ row }">
-          <span class="mono time-cell">{{ formatDateTime(row.createdAt) }}</span>
-        </template>
-      </t-table>
+      <div v-else-if="highRiskRows.length > 0" class="ys-table-wrap">
+        <t-table
+          row-key="id"
+          :data="highRiskRows"
+          :columns="riskColumns"
+          hover
+          size="medium"
+          @row-click="onRiskRowClick"
+        >
+          <template #orderNo="{ row }">
+            <span class="mono">{{ row.orderNo }}</span>
+          </template>
+          <template #bizType="{ row }">
+            <t-tag variant="light" size="small">{{ bizTypeLabel(row.bizType) }}</t-tag>
+          </template>
+          <template #amount="{ row }">
+            <span class="tabular-nums">{{ formatMoney(row.amount) }}</span>
+          </template>
+          <template #aiRiskLevel="{ row }">
+            <span class="ys-risk-pill" :class="riskMeta(row.aiRiskLevel).cls">
+              <span class="dot" />{{ riskMeta(row.aiRiskLevel).label }}
+            </span>
+          </template>
+          <template #status="{ row }">
+            <t-tag :theme="orderStatusMeta(row.status).theme" variant="light" size="small">
+              {{ orderStatusMeta(row.status).label }}
+            </t-tag>
+          </template>
+          <template #createdAt="{ row }">
+            <span class="mono time-cell">{{ formatDateTime(row.createdAt) }}</span>
+          </template>
+        </t-table>
+      </div>
 
       <div v-else class="ys-empty">
         <div class="ys-empty-icon"><SecuredIcon size="20px" /></div>
@@ -265,15 +269,15 @@ const overview = ref<DashboardOverviewVO | null>(null)
 const hoverIdx = ref<number | null>(null)
 
 const riskColumns: PrimaryTableCol<DashboardHighRiskOrder>[] = [
-  { colKey: 'orderNo', title: '单号', width: 168 },
+  { colKey: 'orderNo', title: '单号', width: 176, ellipsis: true },
   { colKey: 'bizType', title: '类型', width: 100 },
   { colKey: 'title', title: '审批事项', minWidth: 180, ellipsis: true },
-  { colKey: 'applicantName', title: '申请人', width: 100 },
+  { colKey: 'applicantName', title: '申请人', width: 108, ellipsis: true },
   { colKey: 'amount', title: '金额', width: 120, align: 'right' },
   { colKey: 'aiRiskLevel', title: 'AI 风险', width: 100 },
   { colKey: 'aiAuditSummary', title: '预审结论摘要', minWidth: 220, ellipsis: true },
-  { colKey: 'status', title: '状态', width: 96 },
-  { colKey: 'createdAt', title: '提交时间', width: 152 }
+  { colKey: 'status', title: '状态', width: 92 },
+  { colKey: 'createdAt', title: '提交时间', width: 156 }
 ]
 
 const highRiskRows = computed(() => overview.value?.recentHighRiskOrders || [])

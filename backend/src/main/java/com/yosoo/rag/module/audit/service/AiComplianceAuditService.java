@@ -82,6 +82,10 @@ public class AiComplianceAuditService {
                     .map(c -> String.format("《%s》：%s", c.getTitle(), c.getSnippet()))
                     .collect(Collectors.joining("\n---\n"));
 
+            String contractFocus = "CONTRACT".equals(bizType)
+                    ? "\n- 合同法务与付款风控重点：单笔超 100000 元合同、全款/高比例预付款、违约金与无限连带责任、独家排他或自动续约条款均须明确标注风险，并给出法务审查与付款条件建议。"
+                    : "";
+
             String prompt = """
                     【企业制度原文】
                     %s
@@ -90,7 +94,7 @@ public class AiComplianceAuditService {
                     - 一线城市住宿上限：%s 元/晚
                     - 新一线/重点城市住宿上限：%s 元/晚
                     - 其他地级市住宿上限：%s 元/晚
-                    - 报销大额财务复核阈值：%s 元
+                    - 报销大额财务复核阈值：%s 元%s
 
                     【待审申请单】
                     - 单号：%s
@@ -100,7 +104,7 @@ public class AiComplianceAuditService {
                     - 城市：%s
                     - 天数：%d
                     - 请假类型：%s
-                    - 采购规格：%s
+                    - 采购规格/合同要点：%s
                     - 申请事由：%s
                     """.formatted(
                     rulesContext.isBlank() ? "（暂未检索到制度条款）" : rulesContext,
@@ -108,6 +112,7 @@ public class AiComplianceAuditService {
                     tier2Limit.stripTrailingZeros().toPlainString(),
                     tier3Limit.stripTrailingZeros().toPlainString(),
                     largeThreshold.stripTrailingZeros().toPlainString(),
+                    contractFocus,
                     safeStr(order.getOrderNo()),
                     bizType,
                     safeStr(order.getTitle()),
@@ -169,6 +174,7 @@ public class AiComplianceAuditService {
         return switch (bizType) {
             case "LEAVE" -> auditLeave(order, citations);
             case "PURCHASE" -> auditPurchase(order, citations);
+            case "CONTRACT" -> auditContract(order, citations);
             default -> auditExpense(order, citations, tier1Limit, tier2Limit, tier3Limit, largeThreshold);
         };
     }
@@ -288,11 +294,57 @@ public class AiComplianceAuditService {
                 .build();
     }
 
+    private ComplianceAuditResult auditContract(OaApprovalOrder order, List<RagCitation> citations) {
+        BigDecimal amount = order.getAmount() != null ? order.getAmount() : BigDecimal.ZERO;
+        String text = safeStr(order.getTitle()) + " " + safeStr(order.getItemSpec()) + " " + safeStr(order.getReason());
+        String matchedDoc = resolveMatchedDoc(citations, "《合同评审与印章使用管理办法》第3.1-3.3条");
+
+        boolean highAmount = amount.compareTo(new BigDecimal("100000")) > 0;
+        boolean hasSevereClause = containsAny(text, "全款", "无限责任", "连带责任", "先付款", "单方解约");
+        boolean hasRiskClause = containsAny(text, "预付", "违约金", "赔偿", "排他", "独家", "自动续约", "垫资");
+
+        if (highAmount || hasSevereClause) {
+            String summary = highAmount && (hasSevereClause || hasRiskClause)
+                    ? String.format("合同金额 %.2f 元超过 100000 元重大合同门槛，且涉及预付款/违约责任等高风险条款。", amount)
+                    : (highAmount
+                    ? String.format("合同金额 %.2f 元超过 100000 元重大合同评审门槛，须重点开展法务与款项复核。", amount)
+                    : String.format("合同金额 %.2f 元，条款涉及全款预付或无限/连带责任等高危法务付款风险。", amount));
+            return ComplianceAuditResult.builder()
+                    .riskLevel("HIGH")
+                    .summary(summary)
+                    .matchedRule(matchedDoc + "：单笔超 100000 元合同或含高危付款/违约责任条款须经业务、财务及综合管理部三审把关。")
+                    .suggestion("法务与付款建议：限定违约金与赔偿上限，剔除无限连带责任；建议改为按验收里程碑分期付款并明确发票与质保条款后再用印。")
+                    .build();
+        }
+
+        if (hasRiskClause || amount.compareTo(new BigDecimal("50000")) > 0) {
+            String summary = hasRiskClause
+                    ? String.format("合同金额 %.2f 元，正文检测到预付款、违约金或排他/自动续约等需重点核验的条款。", amount)
+                    : String.format("合同金额 %.2f 元超过 50000 元关注线，建议复核付款节奏与履约验收条款。", amount);
+            return ComplianceAuditResult.builder()
+                    .riskLevel("MEDIUM")
+                    .summary(summary)
+                    .matchedRule(matchedDoc + "：含预付款、违约金或较高金额的合同须财务复核款项条件并核对法务标准模板。")
+                    .suggestion("法务与付款建议：控制预付款比例不超过 30% 并确保违约责任对等，明确验收标准与开票付款节点。")
+                    .build();
+        }
+
+        return ComplianceAuditResult.builder()
+                .riskLevel("LOW")
+                .summary(String.format("合同金额 %.2f 元，未触发大额门槛及预付/违约金高危条款，合规风险较低。", amount))
+                .matchedRule(matchedDoc + "：常规合同经业务初审、财务款项复核及综合管理部终审后准予用印。")
+                .suggestion("建议核对签约主体资质、履约周期与收款账户信息后按标准流程办理用印。")
+                .build();
+    }
+
     private String buildRagQuery(String bizType, OaApprovalOrder order) {
         return switch (bizType) {
             case "LEAVE" -> String.format("请假 考勤 休假 年假 病假 %s %d天", safeStr(order.getLeaveType()),
                     order.getDays() != null ? order.getDays() : 1);
             case "PURCHASE" -> String.format("采购 设备 预算 比价 供应商 %s %s", safeStr(order.getItemSpec()),
+                    order.getAmount() != null ? order.getAmount() : BigDecimal.ZERO);
+            case "CONTRACT" -> String.format("合同 评审 用印 法务 付款 违约金 预付款 %s %s %s",
+                    safeStr(order.getTitle()), safeStr(order.getItemSpec()),
                     order.getAmount() != null ? order.getAmount() : BigDecimal.ZERO);
             default -> String.format("差旅 报销 住宿 标准 财务 %s %s", safeStr(order.getCity()),
                     order.getAmount() != null ? order.getAmount() : BigDecimal.ZERO);
