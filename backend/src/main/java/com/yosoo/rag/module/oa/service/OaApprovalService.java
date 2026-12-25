@@ -1,6 +1,7 @@
 package com.yosoo.rag.module.oa.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yosoo.rag.common.api.ErrorCode;
 import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
@@ -10,12 +11,17 @@ import com.yosoo.rag.module.monitor.service.AlertWebhookService;
 import com.yosoo.rag.module.oa.dto.ApprovalTaskVO;
 import com.yosoo.rag.module.oa.dto.BatchCompleteRequest;
 import com.yosoo.rag.module.oa.dto.CompleteTaskRequest;
+import com.yosoo.rag.module.oa.dto.OaDiagramVO;
+import com.yosoo.rag.module.oa.dto.OaStatsVO;
 import com.yosoo.rag.module.oa.dto.ProcessDefinitionVO;
 import com.yosoo.rag.module.oa.dto.ProcessTimelineVO;
 import com.yosoo.rag.module.oa.dto.SubmitApprovalRequest;
 import com.yosoo.rag.module.oa.dto.TransferTaskRequest;
+import com.yosoo.rag.module.oa.dto.WorkflowGraphDTO;
 import com.yosoo.rag.module.oa.entity.OaApprovalOrder;
+import com.yosoo.rag.module.oa.entity.OaProcessModel;
 import com.yosoo.rag.module.oa.mapper.OaApprovalOrderMapper;
+import com.yosoo.rag.module.oa.mapper.OaProcessModelMapper;
 import com.yosoo.rag.module.system.entity.SysDept;
 import com.yosoo.rag.module.system.entity.SysUser;
 import com.yosoo.rag.module.system.mapper.SysDeptMapper;
@@ -23,28 +29,45 @@ import com.yosoo.rag.module.system.mapper.SysUserMapper;
 import com.yosoo.rag.module.system.service.AuditLogService;
 import com.yosoo.rag.module.system.service.NotificationService;
 import lombok.RequiredArgsConstructor;
+import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.EndEvent;
+import org.flowable.bpmn.model.ExclusiveGateway;
+import org.flowable.bpmn.model.FlowElement;
+import org.flowable.bpmn.model.SequenceFlow;
+import org.flowable.bpmn.model.ServiceTask;
+import org.flowable.bpmn.model.StartEvent;
+import org.flowable.bpmn.model.UserTask;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
 import org.flowable.engine.history.HistoricActivityInstance;
+import org.flowable.engine.history.HistoricProcessInstance;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.task.Comment;
+import org.flowable.identitylink.api.IdentityLink;
+import org.flowable.identitylink.api.IdentityLinkType;
 import org.flowable.task.api.Task;
+import org.flowable.task.api.history.HistoricTaskInstance;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -57,11 +80,12 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class OaApprovalService {
 
-    private static final Set<String> PRIVILEGED_ROLES = Set.of("ADMIN", "MANAGER", "FINANCE");
+    private static final Set<String> COMPANY_WIDE_ROLES = Set.of("ADMIN", "FINANCE");
     private static final Set<String> TIMELINE_TYPES = Set.of("startEvent", "serviceTask", "userTask", "endEvent");
     private static final DateTimeFormatter CSV_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final OaApprovalOrderMapper orderMapper;
+    private final OaProcessModelMapper processModelMapper;
     private final SysUserMapper userMapper;
     private final SysDeptMapper deptMapper;
     private final RepositoryService repositoryService;
@@ -72,6 +96,7 @@ public class OaApprovalService {
     private final AuditLogService auditLogService;
     private final NotificationService notificationService;
     private final ObjectProvider<AlertWebhookService> alertWebhookProvider;
+    private final ObjectMapper objectMapper;
 
     @Transactional(rollbackFor = Exception.class)
     public OaApprovalOrder submitOrder(SubmitApprovalRequest req, LoginUser user) {
@@ -81,8 +106,9 @@ public class OaApprovalService {
                 : resolveProcessKey(bizType);
 
         BigDecimal amount = req.getAmount() != null ? req.getAmount() : BigDecimal.ZERO;
-        if (("EXPENSE".equals(bizType) || "PURCHASE".equals(bizType)) && amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "报销与采购单据申请金额必须大于 0");
+        if (("EXPENSE".equals(bizType) || "PURCHASE".equals(bizType) || "CONTRACT".equals(bizType))
+                && amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "报销、采购与合同用印单据申请金额必须大于 0");
         }
 
         int days = (req.getDays() != null && req.getDays() > 0) ? req.getDays() : 1;
@@ -101,6 +127,9 @@ public class OaApprovalService {
         order.setLeaveType(req.getLeaveType());
         order.setItemSpec(req.getItemSpec());
         order.setReason(req.getReason());
+        order.setAttachmentsJson(req.getAttachmentsJson());
+        order.setCcUserIds(normalizeCcUserIds(req.getCcUserIds()));
+        order.setProcessKey(processKey);
         order.setStatus("PENDING");
         order.setCreatedAt(now);
         order.setUpdatedAt(now);
@@ -132,16 +161,30 @@ public class OaApprovalService {
                         bizType, updated.getTitle(), amount.toPlainString(), days, updated.getAiRiskLevel())
         );
 
-        notificationService.notifyRole(
-                "MANAGER",
+        notifyActiveTasks(
+                updated,
+                activeTasks,
                 "APPROVAL_TODO",
                 "新审批待办: " + updated.getTitle(),
                 String.format("%s 提交了 %s 审批单（%s），当前节点：%s，AI风险：%s",
                         updated.getApplicantName(), bizType, updated.getOrderNo(),
-                        updated.getCurrentNode(), updated.getAiRiskLevel()),
-                "OA_ORDER",
-                updated.getId()
+                        updated.getCurrentNode(), updated.getAiRiskLevel())
         );
+
+        for (Long ccUid : parseCcUserIds(updated.getCcUserIds())) {
+            if (!ccUid.equals(user.getUserId())) {
+                notificationService.notifyUser(
+                        ccUid,
+                        "APPROVAL_CC",
+                        "审批抄送: " + updated.getTitle(),
+                        String.format("%s 发起的 %s 审批单（%s）已抄送给您，当前节点：%s",
+                                updated.getApplicantName(), bizType, updated.getOrderNo(), updated.getCurrentNode()),
+                        "OA_ORDER",
+                        updated.getId()
+                );
+            }
+        }
+
         if ("HIGH".equalsIgnoreCase(updated.getAiRiskLevel())) {
             String riskTitle = "高风险单据预警: " + updated.getTitle();
             String riskContent = String.format("单号 %s（%s）触发 AI 高风险预警：%s",
@@ -168,8 +211,20 @@ public class OaApprovalService {
 
     public List<OaApprovalOrder> listAllOrders(LoginUser user, String bizType, String status, String riskLevel, String keyword) {
         LambdaQueryWrapper<OaApprovalOrder> wrapper = buildFilterWrapper(bizType, status, riskLevel, keyword);
-        if (!hasPrivilegedAccess(user)) {
-            wrapper.eq(OaApprovalOrder::getApplicantId, user.getUserId());
+        if (!hasCompanyWideAccess(user)) {
+            if ("MANAGER".equalsIgnoreCase(user.getRoleCode())) {
+                Set<Long> managedDepts = resolveManagedDeptIds(user.getDeptId());
+                wrapper.and(w -> {
+                    w.eq(OaApprovalOrder::getApplicantId, user.getUserId())
+                            .or().like(OaApprovalOrder::getCcUserIds, "," + user.getUserId() + ",");
+                    if (!managedDepts.isEmpty()) {
+                        w.or().in(OaApprovalOrder::getDeptId, managedDepts);
+                    }
+                });
+            } else {
+                wrapper.and(w -> w.eq(OaApprovalOrder::getApplicantId, user.getUserId())
+                        .or().like(OaApprovalOrder::getCcUserIds, "," + user.getUserId() + ","));
+            }
         }
         return orderMapper.selectList(wrapper);
     }
@@ -179,8 +234,8 @@ public class OaApprovalService {
         if (order == null) {
             throw new BusinessException(ErrorCode.OA_ORDER_NOT_FOUND);
         }
-        if (!hasPrivilegedAccess(user) && !user.getUserId().equals(order.getApplicantId())) {
-            throw new BusinessException(ErrorCode.FORBIDDEN);
+        if (!canViewOrder(order, user)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权查看该审批单");
         }
         return order;
     }
@@ -204,20 +259,25 @@ public class OaApprovalService {
                     .forEach(t -> taskMap.putIfAbsent(t.getId(), t));
         }
 
+        if (taskMap.isEmpty()) {
+            return List.of();
+        }
+
         Set<Long> managedDeptIds = "MANAGER".equalsIgnoreCase(approver.getRoleCode())
                 ? resolveManagedDeptIds(approver.getDeptId())
                 : null;
 
-        List<ApprovalTaskVO> result = new ArrayList<>();
         List<Task> sortedTasks = taskMap.values().stream()
                 .sorted(Comparator.comparing(Task::getCreateTime, Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
 
+        Map<String, OaApprovalOrder> orderByProcInst = batchFindOrdersByProcessInstanceIds(
+                sortedTasks.stream().map(Task::getProcessInstanceId).toList()
+        );
+
+        List<ApprovalTaskVO> result = new ArrayList<>();
         for (Task task : sortedTasks) {
-            OaApprovalOrder order = orderMapper.selectOne(
-                    new LambdaQueryWrapper<OaApprovalOrder>()
-                            .eq(OaApprovalOrder::getProcessInstanceId, task.getProcessInstanceId())
-            );
+            OaApprovalOrder order = orderByProcInst.get(task.getProcessInstanceId());
             if (managedDeptIds != null) {
                 boolean directAssignee = approver.getUsername() != null && approver.getUsername().equals(task.getAssignee());
                 if (!directAssignee && order != null && !managedDeptIds.contains(order.getDeptId())) {
@@ -236,36 +296,103 @@ public class OaApprovalService {
         return result;
     }
 
-    private Set<Long> resolveManagedDeptIds(Long rootDeptId) {
-        if (rootDeptId == null) {
-            return Set.of();
+    public List<ApprovalTaskVO> listDoneTasks(LoginUser approver) {
+        if (!StringUtils.hasText(approver.getUsername())) {
+            return List.of();
         }
-        List<SysDept> allDepts = deptMapper.selectList(null);
-        Map<Long, List<Long>> childrenMap = new HashMap<>();
-        for (SysDept d : allDepts) {
-            long pid = d.getParentId() != null ? d.getParentId() : 0L;
-            childrenMap.computeIfAbsent(pid, k -> new ArrayList<>()).add(d.getId());
+        List<HistoricTaskInstance> finishedTasks = historyService.createHistoricTaskInstanceQuery()
+                .taskAssignee(approver.getUsername())
+                .finished()
+                .orderByHistoricTaskInstanceEndTime().desc()
+                .listPage(0, 100);
+        if (finishedTasks.isEmpty()) {
+            return List.of();
         }
-        Set<Long> result = new LinkedHashSet<>();
-        Deque<Long> queue = new ArrayDeque<>();
-        queue.add(rootDeptId);
-        while (!queue.isEmpty()) {
-            Long current = queue.poll();
-            if (result.add(current)) {
-                List<Long> children = childrenMap.get(current);
-                if (children != null) {
-                    queue.addAll(children);
-                }
+
+        Map<String, OaApprovalOrder> orderByProcInst = batchFindOrdersByProcessInstanceIds(
+                finishedTasks.stream().map(HistoricTaskInstance::getProcessInstanceId).toList()
+        );
+
+        List<ApprovalTaskVO> result = new ArrayList<>();
+        for (HistoricTaskInstance ht : finishedTasks) {
+            OaApprovalOrder order = orderByProcInst.get(ht.getProcessInstanceId());
+            if (order == null) {
+                continue;
             }
+            result.add(ApprovalTaskVO.builder()
+                    .taskId(ht.getId())
+                    .taskName(ht.getName())
+                    .assignee(ht.getAssignee())
+                    .processInstanceId(ht.getProcessInstanceId())
+                    .createTime(ht.getCreateTime())
+                    .endTime(ht.getEndTime())
+                    .order(order)
+                    .build());
         }
         return result;
     }
 
-    public List<ProcessTimelineVO> getTimeline(Long orderId) {
-        OaApprovalOrder order = orderMapper.selectById(orderId);
-        if (order == null) {
-            throw new BusinessException(ErrorCode.OA_ORDER_NOT_FOUND);
+    public OaStatsVO getStats(LoginUser user) {
+        List<ApprovalTaskVO> todos = listTodoTasks(user);
+        long todoCount = todos.size();
+
+        Date startOfToday = Date.from(LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant());
+        long doneTodayCount = StringUtils.hasText(user.getUsername())
+                ? historyService.createHistoricTaskInstanceQuery()
+                        .taskAssignee(user.getUsername())
+                        .finished()
+                        .taskCompletedAfter(startOfToday)
+                        .count()
+                : 0L;
+
+        LocalDateTime overdueThreshold = LocalDateTime.now().minusHours(24);
+        long highRiskPending = 0L;
+        long overdueCount = 0L;
+        for (ApprovalTaskVO t : todos) {
+            OaApprovalOrder o = t.getOrder();
+            if (o != null) {
+                if ("HIGH".equalsIgnoreCase(o.getAiRiskLevel())) {
+                    highRiskPending++;
+                }
+                if (o.getCreatedAt() != null && o.getCreatedAt().isBefore(overdueThreshold)) {
+                    overdueCount++;
+                }
+            }
         }
+
+        long myPendingCount = orderMapper.selectCount(new LambdaQueryWrapper<OaApprovalOrder>()
+                .eq(OaApprovalOrder::getApplicantId, user.getUserId())
+                .eq(OaApprovalOrder::getStatus, "PENDING"));
+
+        return OaStatsVO.builder()
+                .todoCount(todoCount)
+                .doneTodayCount(doneTodayCount)
+                .highRiskPendingCount(highRiskPending)
+                .overdueCount(overdueCount)
+                .myPendingCount(myPendingCount)
+                .build();
+    }
+
+    public List<Map<String, Object>> listTransferCandidates(LoginUser currentUser) {
+        List<SysUser> users = userMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getEnabled, true)
+                .orderByAsc(SysUser::getId));
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (SysUser u : users) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", u.getId());
+            item.put("username", u.getUsername());
+            item.put("nickname", StringUtils.hasText(u.getNickname()) ? u.getNickname() : u.getUsername());
+            item.put("deptId", u.getDeptId());
+            item.put("roleCode", u.getRoleCode());
+            item.put("isSelf", currentUser != null && u.getId().equals(currentUser.getUserId()));
+            list.add(item);
+        }
+        return list;
+    }
+
+    public List<ProcessTimelineVO> getTimeline(Long orderId, LoginUser user) {
+        OaApprovalOrder order = getOrder(orderId, user);
         if (!StringUtils.hasText(order.getProcessInstanceId())) {
             return List.of();
         }
@@ -308,6 +435,68 @@ public class OaApprovalService {
                 .toList();
     }
 
+    public OaDiagramVO getDiagram(Long orderId, LoginUser user) {
+        OaApprovalOrder order = getOrder(orderId, user);
+        if (!StringUtils.hasText(order.getProcessInstanceId())) {
+            return OaDiagramVO.builder()
+                    .processKey(order.getProcessKey())
+                    .nodes(List.of())
+                    .edges(List.of())
+                    .completedActivityIds(List.of())
+                    .activeActivityIds(List.of())
+                    .build();
+        }
+
+        String procInstId = order.getProcessInstanceId();
+        HistoricProcessInstance hpi = historyService.createHistoricProcessInstanceQuery()
+                .processInstanceId(procInstId)
+                .singleResult();
+
+        List<HistoricActivityInstance> activities = historyService.createHistoricActivityInstanceQuery()
+                .processInstanceId(procInstId)
+                .list();
+
+        Set<String> completedIds = new LinkedHashSet<>();
+        Set<String> activeIds = new LinkedHashSet<>();
+        for (HistoricActivityInstance act : activities) {
+            if (act.getEndTime() != null) {
+                completedIds.add(act.getActivityId());
+            } else {
+                activeIds.add(act.getActivityId());
+            }
+        }
+        completedIds.removeAll(activeIds);
+
+        String resolvedKey = StringUtils.hasText(order.getProcessKey())
+                ? order.getProcessKey()
+                : (hpi != null ? hpi.getProcessDefinitionKey() : null);
+
+        WorkflowGraphDTO graph = null;
+        if (StringUtils.hasText(resolvedKey)) {
+            OaProcessModel customModel = processModelMapper.selectOne(
+                    new LambdaQueryWrapper<OaProcessModel>().eq(OaProcessModel::getModelKey, resolvedKey)
+            );
+            if (customModel != null && StringUtils.hasText(customModel.getGraphJson())) {
+                try {
+                    graph = objectMapper.readValue(customModel.getGraphJson(), WorkflowGraphDTO.class);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        if (graph == null && hpi != null && StringUtils.hasText(hpi.getProcessDefinitionId())) {
+            graph = buildGraphFromBpmnModel(repositoryService.getBpmnModel(hpi.getProcessDefinitionId()));
+        }
+
+        return OaDiagramVO.builder()
+                .processKey(resolvedKey)
+                .nodes(graph != null && graph.getNodes() != null ? graph.getNodes() : List.of())
+                .edges(graph != null && graph.getEdges() != null ? graph.getEdges() : List.of())
+                .completedActivityIds(new ArrayList<>(completedIds))
+                .activeActivityIds(new ArrayList<>(activeIds))
+                .build();
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public OaApprovalOrder completeTask(String taskId, CompleteTaskRequest req, LoginUser user) {
         Task task = taskService.createTaskQuery().taskId(taskId).singleResult();
@@ -316,6 +505,15 @@ public class OaApprovalService {
         }
 
         String procInstId = task.getProcessInstanceId();
+        OaApprovalOrder order = orderMapper.selectOne(
+                new LambdaQueryWrapper<OaApprovalOrder>().eq(OaApprovalOrder::getProcessInstanceId, procInstId)
+        );
+        if (order == null) {
+            throw new BusinessException(ErrorCode.OA_ORDER_NOT_FOUND);
+        }
+
+        assertCanOperateTask(task, order, user);
+
         boolean approved = Boolean.TRUE.equals(req.getApproved());
         String displayName = StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername();
         String commentText = StringUtils.hasText(req.getComment())
@@ -325,31 +523,23 @@ public class OaApprovalService {
 
         if (task.getAssignee() == null) {
             taskService.claim(taskId, user.getUsername());
-        } else if (!task.getAssignee().equals(user.getUsername())) {
-            if (user.isAdmin()) {
-                taskService.setAssignee(taskId, user.getUsername());
-            } else {
-                throw new BusinessException(ErrorCode.FORBIDDEN, "该审批任务已指派给其他审批人");
-            }
+        } else if (!task.getAssignee().equals(user.getUsername()) && user.isAdmin()) {
+            taskService.setAssignee(taskId, user.getUsername());
         }
 
         taskService.complete(taskId, Map.of("approved", approved));
 
-        OaApprovalOrder order = orderMapper.selectOne(
-                new LambdaQueryWrapper<OaApprovalOrder>().eq(OaApprovalOrder::getProcessInstanceId, procInstId)
-        );
-        if (order == null) {
-            throw new BusinessException(ErrorCode.OA_ORDER_NOT_FOUND);
-        }
-
         ProcessInstance remaining = runtimeService.createProcessInstanceQuery()
                 .processInstanceId(procInstId)
                 .singleResult();
+        List<Task> nextTasks = remaining != null
+                ? taskService.createTaskQuery().processInstanceId(procInstId).list()
+                : List.of();
+
         if (remaining == null) {
             order.setStatus(approved ? "APPROVED" : "REJECTED");
             order.setCurrentNode(approved ? "审批通过" : "审批驳回");
         } else {
-            List<Task> nextTasks = taskService.createTaskQuery().processInstanceId(procInstId).list();
             order.setCurrentNode(nextTasks.isEmpty() ? "流转中" : nextTasks.getFirst().getName());
         }
         order.setUpdatedAt(LocalDateTime.now());
@@ -371,16 +561,11 @@ public class OaApprovalService {
                     "OA_ORDER",
                     order.getId()
             );
-        } else if (StringUtils.hasText(order.getCurrentNode())) {
-            String nextNode = order.getCurrentNode();
+        } else if (!nextTasks.isEmpty()) {
             String todoTitle = "新审批待办: " + order.getTitle();
             String todoContent = String.format("审批单 %s（%s）已流转至【%s】，请及时处理。",
-                    order.getOrderNo(), order.getBizType(), nextNode);
-            if (nextNode.contains("财务部")) {
-                notificationService.notifyRole("FINANCE", "APPROVAL_TODO", todoTitle, todoContent, "OA_ORDER", order.getId());
-            } else if (nextNode.contains("综合管理部")) {
-                notificationService.notifyRole("ADMIN", "APPROVAL_TODO", todoTitle, todoContent, "OA_ORDER", order.getId());
-            }
+                    order.getOrderNo(), order.getBizType(), order.getCurrentNode());
+            notifyActiveTasks(order, nextTasks, "APPROVAL_TODO", todoTitle, todoContent);
         }
         return order;
     }
@@ -428,36 +613,44 @@ public class OaApprovalService {
         }
 
         String procInstId = task.getProcessInstanceId();
-        String targetUsername = req.getTargetUsername().trim();
-        taskService.setAssignee(taskId, targetUsername);
-
-        String displayName = StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername();
-        String note = displayName + " 转交任务给 " + targetUsername
-                + (StringUtils.hasText(req.getComment()) ? "（" + req.getComment().trim() + "）" : "");
-        taskService.addComment(taskId, procInstId, note);
-
         OaApprovalOrder order = orderMapper.selectOne(
                 new LambdaQueryWrapper<OaApprovalOrder>().eq(OaApprovalOrder::getProcessInstanceId, procInstId)
         );
-        auditLogService.record(user, "OA", "TRANSFER_TASK", order != null ? order.getOrderNo() : taskId, note);
+        if (order == null) {
+            throw new BusinessException(ErrorCode.OA_ORDER_NOT_FOUND);
+        }
 
+        assertCanOperateTask(task, order, user);
+
+        String targetUsername = req.getTargetUsername().trim();
+        if (targetUsername.equals(user.getUsername())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "不能将任务转交给自己");
+        }
         SysUser targetUser = userMapper.selectOne(
                 new LambdaQueryWrapper<SysUser>().eq(SysUser::getUsername, targetUsername)
         );
-        if (targetUser != null) {
-            String title = "收到转交审批: " + (order != null ? order.getTitle() : task.getName());
-            String content = order != null
-                    ? String.format("%s（单号：%s，节点：%s）", note, order.getOrderNo(), task.getName())
-                    : note;
-            notificationService.notifyUser(
-                    targetUser.getId(),
-                    "APPROVAL_TODO",
-                    title,
-                    content,
-                    "OA_ORDER",
-                    order != null ? order.getId() : null
-            );
+        if (targetUser == null || !Boolean.TRUE.equals(targetUser.getEnabled())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "目标转交人不存在或已被禁用");
         }
+
+        taskService.setAssignee(taskId, targetUsername);
+
+        String displayName = StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername();
+        String targetDisplay = StringUtils.hasText(targetUser.getNickname()) ? targetUser.getNickname() : targetUsername;
+        String note = displayName + " 转交任务给 " + targetDisplay + " (" + targetUsername + ")"
+                + (StringUtils.hasText(req.getComment()) ? "（" + req.getComment().trim() + "）" : "");
+        taskService.addComment(taskId, procInstId, note);
+
+        auditLogService.record(user, "OA", "TRANSFER_TASK", order.getOrderNo(), note);
+
+        notificationService.notifyUser(
+                targetUser.getId(),
+                "APPROVAL_TODO",
+                "收到转交审批: " + order.getTitle(),
+                String.format("%s（单号：%s，节点：%s）", note, order.getOrderNo(), task.getName()),
+                "OA_ORDER",
+                order.getId()
+        );
         return order;
     }
 
@@ -492,7 +685,36 @@ public class OaApprovalService {
         return order;
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    public void remindOrder(Long orderId, LoginUser user) {
+        OaApprovalOrder order = getOrder(orderId, user);
+        if (!user.isAdmin() && !user.getUserId().equals(order.getApplicantId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅申请人或管理员可发起催办");
+        }
+        if (!"PENDING".equals(order.getStatus()) || !StringUtils.hasText(order.getProcessInstanceId())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "仅审批中的单据支持催办");
+        }
+
+        List<Task> activeTasks = taskService.createTaskQuery()
+                .processInstanceId(order.getProcessInstanceId())
+                .list();
+        if (activeTasks.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "当前无待办节点可催办");
+        }
+
+        String actor = StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername();
+        notifyActiveTasks(
+                order,
+                activeTasks,
+                "APPROVAL_REMIND",
+                "审批催办提醒: " + order.getTitle(),
+                String.format("%s 催办了审批单 %s（%s），当前停留在【%s】，请尽快处理。",
+                        actor, order.getOrderNo(), order.getBizType(), order.getCurrentNode())
+        );
+
+        auditLogService.record(user, "OA", "REMIND_ORDER", order.getOrderNo(),
+                "发起催办，当前节点：" + order.getCurrentNode());
+    }
+
     public OaApprovalOrder reAuditOrder(Long orderId, LoginUser user) {
         OaApprovalOrder order = getOrder(orderId, user);
         ComplianceAuditResult result = auditService.auditOrder(order);
@@ -520,8 +742,8 @@ public class OaApprovalService {
         return order;
     }
 
-    public String exportCsv(LoginUser user, String bizType, String status) {
-        List<OaApprovalOrder> orders = listAllOrders(user, bizType, status, null, null);
+    public String exportCsv(LoginUser user, String bizType, String status, String riskLevel, String keyword) {
+        List<OaApprovalOrder> orders = listAllOrders(user, bizType, status, riskLevel, keyword);
         StringBuilder sb = new StringBuilder("\uFEFF");
         sb.append("单号,业务类型,标题,申请人,金额,城市,天数,状态,当前节点,AI风险等级,AI预审结论,创建时间\n");
         for (OaApprovalOrder o : orders) {
@@ -540,6 +762,253 @@ public class OaApprovalService {
                     .append('\n');
         }
         return sb.toString();
+    }
+
+    private void assertCanOperateTask(Task task, OaApprovalOrder order, LoginUser user) {
+        if (user.isAdmin()) {
+            return;
+        }
+        if (StringUtils.hasText(task.getAssignee())) {
+            if (!task.getAssignee().equals(user.getUsername())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "该审批任务已指派给其他审批人");
+            }
+            return;
+        }
+
+        List<IdentityLink> links = taskService.getIdentityLinksForTask(task.getId());
+        Set<String> candidateGroups = links.stream()
+                .filter(l -> IdentityLinkType.CANDIDATE.equals(l.getType()) && StringUtils.hasText(l.getGroupId()))
+                .map(l -> l.getGroupId().toUpperCase())
+                .collect(Collectors.toSet());
+
+        String roleCode = user.getRoleCode() != null ? user.getRoleCode().toUpperCase() : "";
+        if (!candidateGroups.isEmpty() && !candidateGroups.contains(roleCode)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "您所在角色无权办理当前审批节点");
+        }
+        if ("MANAGER".equals(roleCode)) {
+            Set<Long> managedDepts = resolveManagedDeptIds(user.getDeptId());
+            if (!managedDepts.contains(order.getDeptId())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "您只能审批本部门及下属部门的待办单据");
+            }
+        }
+    }
+
+    private boolean canViewOrder(OaApprovalOrder order, LoginUser user) {
+        if (hasCompanyWideAccess(user)) {
+            return true;
+        }
+        if (user.getUserId().equals(order.getApplicantId())) {
+            return true;
+        }
+        if (parseCcUserIds(order.getCcUserIds()).contains(user.getUserId())) {
+            return true;
+        }
+        if ("MANAGER".equalsIgnoreCase(user.getRoleCode())) {
+            Set<Long> managedDepts = resolveManagedDeptIds(user.getDeptId());
+            if (managedDepts.contains(order.getDeptId())) {
+                return true;
+            }
+        }
+        if (StringUtils.hasText(order.getProcessInstanceId()) && StringUtils.hasText(user.getUsername())) {
+            long assignedCount = taskService.createTaskQuery()
+                    .processInstanceId(order.getProcessInstanceId())
+                    .taskAssignee(user.getUsername())
+                    .count();
+            if (assignedCount > 0) {
+                return true;
+            }
+            long historicCount = historyService.createHistoricTaskInstanceQuery()
+                    .processInstanceId(order.getProcessInstanceId())
+                    .taskAssignee(user.getUsername())
+                    .count();
+            if (historicCount > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void notifyActiveTasks(OaApprovalOrder order, List<Task> tasks, String type, String title, String content) {
+        if (tasks == null || tasks.isEmpty()) {
+            return;
+        }
+        Set<String> notifiedRoles = new HashSet<>();
+        Set<Long> notifiedUsers = new HashSet<>();
+
+        for (Task t : tasks) {
+            if (StringUtils.hasText(t.getAssignee())) {
+                SysUser assigneeUser = userMapper.selectOne(
+                        new LambdaQueryWrapper<SysUser>().eq(SysUser::getUsername, t.getAssignee())
+                );
+                if (assigneeUser != null && notifiedUsers.add(assigneeUser.getId())) {
+                    notificationService.notifyUser(assigneeUser.getId(), type, title, content, "OA_ORDER", order.getId());
+                }
+                continue;
+            }
+            List<IdentityLink> links = taskService.getIdentityLinksForTask(t.getId());
+            for (IdentityLink link : links) {
+                if (IdentityLinkType.CANDIDATE.equals(link.getType()) && StringUtils.hasText(link.getGroupId())) {
+                    String group = link.getGroupId().trim().toUpperCase();
+                    if (notifiedRoles.add(group)) {
+                        notificationService.notifyRole(group, type, title, content, "OA_ORDER", order.getId());
+                    }
+                }
+            }
+        }
+    }
+
+    private Map<String, OaApprovalOrder> batchFindOrdersByProcessInstanceIds(List<String> rawIds) {
+        List<String> ids = rawIds.stream().filter(StringUtils::hasText).distinct().toList();
+        if (ids.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return orderMapper.selectList(
+                        new LambdaQueryWrapper<OaApprovalOrder>().in(OaApprovalOrder::getProcessInstanceId, ids))
+                .stream()
+                .filter(o -> StringUtils.hasText(o.getProcessInstanceId()))
+                .collect(Collectors.toMap(OaApprovalOrder::getProcessInstanceId, o -> o, (a, b) -> a));
+    }
+
+    private WorkflowGraphDTO buildGraphFromBpmnModel(BpmnModel model) {
+        if (model == null || model.getMainProcess() == null) {
+            return null;
+        }
+        List<WorkflowGraphDTO.NodeDTO> nodes = new ArrayList<>();
+        List<WorkflowGraphDTO.EdgeDTO> edges = new ArrayList<>();
+        Map<String, WorkflowGraphDTO.NodeDTO> nodeMap = new LinkedHashMap<>();
+
+        for (FlowElement el : model.getMainProcess().getFlowElements()) {
+            if (el instanceof SequenceFlow sf) {
+                WorkflowGraphDTO.EdgeDTO edge = new WorkflowGraphDTO.EdgeDTO();
+                edge.setId(sf.getId());
+                edge.setSource(sf.getSourceRef());
+                edge.setTarget(sf.getTargetRef());
+                edge.setLabel(sf.getName());
+                edge.setCondition(sf.getConditionExpression());
+                edges.add(edge);
+            } else {
+                String type = null;
+                String groups = null;
+                String assignee = null;
+                if (el instanceof StartEvent) {
+                    type = "startEvent";
+                } else if (el instanceof EndEvent) {
+                    type = "endEvent";
+                } else if (el instanceof ServiceTask) {
+                    type = "aiAudit";
+                } else if (el instanceof ExclusiveGateway) {
+                    type = "exclusiveGateway";
+                } else if (el instanceof UserTask ut) {
+                    type = "userTask";
+                    assignee = ut.getAssignee();
+                    if (ut.getCandidateGroups() != null && !ut.getCandidateGroups().isEmpty()) {
+                        groups = String.join(",", ut.getCandidateGroups());
+                    }
+                }
+                if (type != null) {
+                    WorkflowGraphDTO.NodeDTO n = new WorkflowGraphDTO.NodeDTO();
+                    n.setId(el.getId());
+                    n.setType(type);
+                    n.setLabel(StringUtils.hasText(el.getName()) ? el.getName() : el.getId());
+                    n.setCandidateGroups(groups);
+                    n.setAssignee(assignee);
+                    nodeMap.put(el.getId(), n);
+                }
+            }
+        }
+
+        Map<String, List<String>> adj = new HashMap<>();
+        for (WorkflowGraphDTO.EdgeDTO e : edges) {
+            adj.computeIfAbsent(e.getSource(), k -> new ArrayList<>()).add(e.getTarget());
+        }
+        Map<String, Integer> depth = new HashMap<>();
+        Deque<String> queue = new ArrayDeque<>();
+        for (WorkflowGraphDTO.NodeDTO n : nodeMap.values()) {
+            if ("startEvent".equals(n.getType())) {
+                depth.put(n.getId(), 0);
+                queue.add(n.getId());
+            }
+        }
+        while (!queue.isEmpty()) {
+            String cur = queue.poll();
+            int d = depth.getOrDefault(cur, 0);
+            for (String nxt : adj.getOrDefault(cur, Collections.emptyList())) {
+                if (!depth.containsKey(nxt)) {
+                    depth.put(nxt, d + 1);
+                    queue.add(nxt);
+                }
+            }
+        }
+        Map<Integer, List<WorkflowGraphDTO.NodeDTO>> layers = new LinkedHashMap<>();
+        for (WorkflowGraphDTO.NodeDTO n : nodeMap.values()) {
+            int d = depth.getOrDefault(n.getId(), 0);
+            layers.computeIfAbsent(d, k -> new ArrayList<>()).add(n);
+        }
+        for (Map.Entry<Integer, List<WorkflowGraphDTO.NodeDTO>> entry : layers.entrySet()) {
+            int col = entry.getKey();
+            List<WorkflowGraphDTO.NodeDTO> colNodes = entry.getValue();
+            for (int row = 0; row < colNodes.size(); row++) {
+                WorkflowGraphDTO.NodeDTO n = colNodes.get(row);
+                n.setX((double) (24 + col * 196));
+                n.setY((double) (28 + row * 92));
+                nodes.add(n);
+            }
+        }
+
+        WorkflowGraphDTO dto = new WorkflowGraphDTO();
+        dto.setNodes(nodes);
+        dto.setEdges(edges);
+        return dto;
+    }
+
+    private Set<Long> resolveManagedDeptIds(Long rootDeptId) {
+        if (rootDeptId == null) {
+            return Set.of();
+        }
+        List<SysDept> allDepts = deptMapper.selectList(null);
+        Map<Long, List<Long>> childrenMap = new HashMap<>();
+        for (SysDept d : allDepts) {
+            long pid = d.getParentId() != null ? d.getParentId() : 0L;
+            childrenMap.computeIfAbsent(pid, k -> new ArrayList<>()).add(d.getId());
+        }
+        Set<Long> result = new LinkedHashSet<>();
+        Deque<Long> queue = new ArrayDeque<>();
+        queue.add(rootDeptId);
+        while (!queue.isEmpty()) {
+            Long current = queue.poll();
+            if (result.add(current)) {
+                List<Long> children = childrenMap.get(current);
+                if (children != null) {
+                    queue.addAll(children);
+                }
+            }
+        }
+        return result;
+    }
+
+    private String normalizeCcUserIds(String raw) {
+        List<Long> ids = parseCcUserIds(raw);
+        if (ids.isEmpty()) {
+            return null;
+        }
+        return "," + ids.stream().map(String::valueOf).collect(Collectors.joining(",")) + ",";
+    }
+
+    private List<Long> parseCcUserIds(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return List.of();
+        }
+        List<Long> res = new ArrayList<>();
+        for (String part : raw.split(",")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                try {
+                    res.add(Long.parseLong(trimmed));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return res.stream().distinct().toList();
     }
 
     private LambdaQueryWrapper<OaApprovalOrder> buildFilterWrapper(String bizType, String status, String riskLevel, String keyword) {
@@ -574,9 +1043,9 @@ public class OaApprovalService {
         };
     }
 
-    private boolean hasPrivilegedAccess(LoginUser user) {
+    private boolean hasCompanyWideAccess(LoginUser user) {
         return user != null && user.getRoleCode() != null
-                && PRIVILEGED_ROLES.contains(user.getRoleCode().toUpperCase());
+                && COMPANY_WIDE_ROLES.contains(user.getRoleCode().toUpperCase());
     }
 
     private int activityTypeRank(String activityType) {

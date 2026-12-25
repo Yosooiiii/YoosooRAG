@@ -11,9 +11,14 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -23,6 +28,7 @@ public class BpmnXmlGenerator {
 
     private static final Pattern KEY_PATTERN = Pattern.compile("^[a-zA-Z_][a-zA-Z0-9_-]*$");
     private static final String DEFAULT_AI_DELEGATE = "${aiComplianceAuditDelegate}";
+    private static final Set<String> ALLOWED_DELEGATES = Set.of("${aiComplianceAuditDelegate}");
     private static final String DEFAULT_CANDIDATE_GROUPS = "MANAGER,ADMIN";
 
     private final ObjectMapper objectMapper;
@@ -76,6 +82,8 @@ public class BpmnXmlGenerator {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "流程图必须包含至少一个结束节点 (endEvent)");
         }
 
+        validateGraphStructure(nodes, edges);
+
         String safeKey = modelKey.trim();
         String safeName = StringUtils.hasText(processName) ? processName.trim() : safeKey;
 
@@ -119,6 +127,74 @@ public class BpmnXmlGenerator {
         return xml.toString();
     }
 
+    private void validateGraphStructure(List<NodeDTO> nodes, List<EdgeDTO> edges) {
+        Map<String, NodeDTO> nodeMap = new HashMap<>();
+        Map<String, List<EdgeDTO>> outgoingMap = new HashMap<>();
+        for (NodeDTO n : nodes) {
+            nodeMap.put(n.getId().trim(), n);
+            outgoingMap.put(n.getId().trim(), new ArrayList<>());
+        }
+        for (EdgeDTO e : edges) {
+            if (!StringUtils.hasText(e.getSource()) || !StringUtils.hasText(e.getTarget())) {
+                continue;
+            }
+            String src = e.getSource().trim();
+            String tgt = e.getTarget().trim();
+            if (src.equals(tgt)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "不允许节点自环连线: " + src);
+            }
+            if (outgoingMap.containsKey(src)) {
+                outgoingMap.get(src).add(e);
+            }
+        }
+
+        Set<String> visited = new HashSet<>();
+        Deque<String> queue = new ArrayDeque<>();
+        for (NodeDTO n : nodes) {
+            if ("startEvent".equals(n.getType())) {
+                queue.add(n.getId().trim());
+                visited.add(n.getId().trim());
+            }
+        }
+        while (!queue.isEmpty()) {
+            String cur = queue.poll();
+            for (EdgeDTO e : outgoingMap.getOrDefault(cur, Collections.emptyList())) {
+                String tgt = e.getTarget().trim();
+                if (nodeMap.containsKey(tgt) && visited.add(tgt)) {
+                    queue.add(tgt);
+                }
+            }
+        }
+
+        boolean reachedEnd = false;
+        for (NodeDTO n : nodes) {
+            String nid = n.getId().trim();
+            if (!visited.contains(nid)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "存在无法从开始节点到达的孤立节点: " + (StringUtils.hasText(n.getLabel()) ? n.getLabel() : nid));
+            }
+            if ("endEvent".equals(n.getType())) {
+                reachedEnd = true;
+            } else if (outgoingMap.getOrDefault(nid, Collections.emptyList()).isEmpty()) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "节点缺少后续连线（死胡同）: " + (StringUtils.hasText(n.getLabel()) ? n.getLabel() : nid));
+            }
+            if ("exclusiveGateway".equals(n.getType())) {
+                List<EdgeDTO> outs = outgoingMap.getOrDefault(nid, Collections.emptyList());
+                if (outs.size() >= 2) {
+                    long emptyConds = outs.stream().filter(ed -> !StringUtils.hasText(ed.getCondition())).count();
+                    if (emptyConds > 1) {
+                        throw new BusinessException(ErrorCode.BAD_REQUEST,
+                                "排他网关「" + (StringUtils.hasText(n.getLabel()) ? n.getLabel() : nid) + "」存在多条无条件分支，请配置 UEL 条件表达式");
+                    }
+                }
+            }
+        }
+        if (!reachedEnd) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "流程图无法从开始节点流转至任何结束节点");
+        }
+    }
+
     private void appendNode(StringBuilder xml, NodeDTO node) {
         String id = escapeXmlAttr(node.getId().trim());
         String type = node.getType() != null ? node.getType().trim() : "";
@@ -134,6 +210,9 @@ public class BpmnXmlGenerator {
                 String delegateExpr = StringUtils.hasText(node.getDelegateExpression())
                         ? node.getDelegateExpression().trim()
                         : DEFAULT_AI_DELEGATE;
+                if (!ALLOWED_DELEGATES.contains(delegateExpr)) {
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "不支持的 ServiceTask 委托表达式: " + delegateExpr);
+                }
                 xml.append("        <serviceTask id=\"").append(id)
                         .append("\" name=\"").append(nameAttr)
                         .append("\" flowable:delegateExpression=\"").append(escapeXmlAttr(delegateExpr))

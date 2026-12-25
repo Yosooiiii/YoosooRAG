@@ -19,5 +19,6 @@ public class ApprovalTaskVO {
     private String assignee;
     private String processInstanceId;
     private Date createTime;
+    private Date endTime;
     private OaApprovalOrder order;
 }

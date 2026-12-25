@@ -1,9 +1,29 @@
 <template>
   <div class="ys-page">
+    <section class="oa-kpi-strip">
+      <div class="oa-kpi-item" @click="onTabChange('todo')">
+        <span class="oa-kpi-label">待我审批</span>
+        <strong class="oa-kpi-val tabular-nums">{{ oaStats.todoCount }}</strong>
+      </div>
+      <div class="oa-kpi-item" @click="onTabChange('done')">
+        <span class="oa-kpi-label">今日已办</span>
+        <strong class="oa-kpi-val tabular-nums">{{ oaStats.doneTodayCount }}</strong>
+      </div>
+      <div class="oa-kpi-item is-danger" @click="jumpHighRiskPending">
+        <span class="oa-kpi-label">高风险待审</span>
+        <strong class="oa-kpi-val tabular-nums">{{ oaStats.highRiskPendingCount }}</strong>
+      </div>
+      <div class="oa-kpi-item is-warn" @click="onTabChange('todo')">
+        <span class="oa-kpi-label">超 24h 待处理</span>
+        <strong class="oa-kpi-val tabular-nums">{{ oaStats.overdueCount }}</strong>
+      </div>
+    </section>
+
     <section class="ys-surface-pad">
       <div class="ys-toolbar top-bar">
         <t-tabs v-model="activeTab" class="tab-strip" @change="onTabChange">
           <t-tab-panel value="todo" :label="`待我审批 (${todoTasks.length})`" />
+          <t-tab-panel value="done" :label="`我已审批 (${doneTasks.length})`" />
           <t-tab-panel value="mine" label="我发起的" />
           <t-tab-panel value="all" label="全部单据" />
           <t-tab-panel value="processes" :label="`流程定义 (${processes.length})`" />
@@ -80,7 +100,7 @@
       </template>
 
       <template v-else>
-        <div v-if="activeTab !== 'todo'" class="filter-bar">
+        <div v-if="activeTab !== 'todo' && activeTab !== 'done'" class="filter-bar">
           <t-select v-model="filters.bizType" clearable placeholder="业务类型" style="width: 132px" @change="loadOrders">
             <t-option value="EXPENSE" label="差旅报销" />
             <t-option value="LEAVE" label="考勤请假" />
@@ -277,6 +297,47 @@
             placeholder="请说明业务背景、超标情况说明、合同风险点或比价信息，AI 预审将结合制度条款评估合规性"
           />
         </t-form-item>
+
+        <t-form-item label="抄送同事（可选，提交后自动发送站内通知）">
+          <t-select
+            v-model="newForm.ccUserIds"
+            multiple
+            clearable
+            filterable
+            placeholder="选择需要知会抄送的同事"
+          >
+            <t-option
+              v-for="u in transferCandidates"
+              :key="u.id"
+              :value="u.id"
+              :label="`${u.nickname} (${u.username})`"
+            />
+          </t-select>
+        </t-form-item>
+
+        <t-form-item label="证明附件（发票 / 合同 / 病假条，支持 PDF/Word/Excel/图片）">
+          <div class="attach-uploader">
+            <input
+              ref="attachInputRef"
+              type="file"
+              class="attach-hidden-input"
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.txt,.md"
+              @change="onAttachmentFilePicked"
+            />
+            <t-button size="small" variant="outline" :loading="uploadingAttach" @click="triggerAttachUpload">
+              <template #icon><UploadIcon /></template>
+              上传附件
+            </t-button>
+            <span class="attach-tip">单文件不超过 20MB，自动执行魔数安全校验</span>
+          </div>
+          <div v-if="newForm.attachments.length > 0" class="attach-list">
+            <div v-for="(att, idx) in newForm.attachments" :key="att.id" class="attach-chip">
+              <AttachIcon size="14px" />
+              <span class="attach-name" :title="att.name">{{ att.name }}</span>
+              <t-link theme="danger" size="small" @click="removeNewAttachment(idx)">移除</t-link>
+            </div>
+          </div>
+        </t-form-item>
       </t-form>
 
       <template #footer>
@@ -363,6 +424,17 @@
           <p class="reason-text">{{ activeOrder.reason }}</p>
         </div>
 
+        <div v-if="activeAttachments.length > 0" class="detail-block">
+          <span class="block-label">随单附件 ({{ activeAttachments.length }})</span>
+          <div class="attach-list">
+            <div v-for="att in activeAttachments" :key="att.id" class="attach-chip">
+              <AttachIcon size="14px" />
+              <span class="attach-name" :title="att.name">{{ att.name }}</span>
+              <t-link theme="primary" size="small" @click="downloadAttachment(att)">下载</t-link>
+            </div>
+          </div>
+        </div>
+
         <div class="audit-box">
           <div class="audit-head">
             <div class="audit-head-left">
@@ -392,6 +464,61 @@
               <dd>{{ activeOrder.aiSuggestion || '-' }}</dd>
             </div>
           </dl>
+        </div>
+
+        <div v-if="diagram && diagram.nodes.length > 0" class="detail-block">
+          <div class="diagram-head">
+            <span class="block-label">流程实时状态图</span>
+            <div class="diagram-legend">
+              <span class="legend-item"><i class="dot done" />已完成</span>
+              <span class="legend-item"><i class="dot active" />当前节点</span>
+              <span class="legend-item"><i class="dot pending" />未到达</span>
+            </div>
+          </div>
+          <div class="diagram-viewport">
+            <svg
+              class="diagram-svg"
+              :width="diagramBox.width"
+              :height="diagramBox.height"
+              :viewBox="`0 0 ${diagramBox.width} ${diagramBox.height}`"
+            >
+              <defs>
+                <marker id="oa-dg-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#94a3b8" />
+                </marker>
+                <marker id="oa-dg-arrow-done" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#16a34a" />
+                </marker>
+              </defs>
+              <g v-for="e in diagram.edges" :key="e.id">
+                <path
+                  :d="diagramEdgePath(e)"
+                  fill="none"
+                  :stroke="isDiagramEdgeDone(e) ? '#16a34a' : '#cbd5e1'"
+                  :stroke-width="isDiagramEdgeDone(e) ? 2 : 1.5"
+                  :marker-end="isDiagramEdgeDone(e) ? 'url(#oa-dg-arrow-done)' : 'url(#oa-dg-arrow)'"
+                />
+              </g>
+              <g
+                v-for="n in diagram.nodes"
+                :key="n.id"
+                :transform="`translate(${n.x - diagramBox.minX + 16}, ${n.y - diagramBox.minY + 16})`"
+              >
+                <rect
+                  width="148"
+                  height="46"
+                  rx="8"
+                  :class="['dg-node-rect', diagramNodeState(n.id)]"
+                />
+                <text x="74" y="21" text-anchor="middle" class="dg-node-title">
+                  {{ n.label.length > 10 ? n.label.slice(0, 10) + '…' : n.label }}
+                </text>
+                <text x="74" y="36" text-anchor="middle" class="dg-node-sub">
+                  {{ diagramNodeStateLabel(n.id) }}
+                </text>
+              </g>
+            </svg>
+          </div>
         </div>
 
         <div class="detail-block">
@@ -446,7 +573,7 @@
                 style="width: 148px"
               >
                 <t-option
-                  v-for="u in users"
+                  v-for="u in transferCandidates"
                   :key="u.username"
                   :value="u.username"
                   :label="`${u.nickname} (${u.username})`"
@@ -467,15 +594,29 @@
         </div>
 
         <div
-          v-else-if="activeOrder.status === 'PENDING' && activeOrder.applicantId === authStore.user?.userId"
+          v-else-if="activeOrder.status === 'PENDING' && (activeOrder.applicantId === authStore.user?.userId || authStore.user?.roleCode === 'ADMIN')"
           class="withdraw-bar"
         >
+          <t-button variant="outline" :loading="reminding" @click="remindOrder">
+            <template #icon><NotificationIcon /></template>
+            一键催办
+          </t-button>
           <t-popconfirm content="确认撤回该审批单并终止当前流程实例？" @confirm="withdrawOrder">
             <t-button theme="warning" variant="outline" :loading="withdrawing">
               <template #icon><RollbackIcon /></template>
               撤回此审批单
             </t-button>
           </t-popconfirm>
+        </div>
+
+        <div
+          v-else-if="(activeOrder.status === 'REJECTED' || activeOrder.status === 'WITHDRAWN') && activeOrder.applicantId === authStore.user?.userId"
+          class="withdraw-bar"
+        >
+          <t-button theme="primary" variant="outline" @click="resubmitFromOrder(activeOrder)">
+            <template #icon><AddIcon /></template>
+            复制并重新发起
+          </t-button>
         </div>
       </div>
     </t-drawer>
@@ -488,27 +629,34 @@ import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin, type PrimaryTableCol, type RowEventContext, type TabValue } from 'tdesign-vue-next'
 import {
   AddIcon,
+  AttachIcon,
   CheckCircleIcon,
   CloseCircleIcon,
   DownloadIcon,
   ForkIcon,
+  NotificationIcon,
   PrintIcon,
   RefreshIcon,
   RollbackIcon,
   SearchIcon,
   SecuredIcon,
   SwapIcon,
-  TaskCheckedIcon
+  TaskCheckedIcon,
+  UploadIcon
 } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
 import type {
   ApprovalTaskVO,
   OaApprovalOrder,
-  PageResult,
+  OaAttachment,
+  OaDiagramVO,
+  OaStatsVO,
+  OaTransferCandidate,
   ProcessDefinitionVO,
   ProcessTimelineVO,
-  UserVO
+  SysFileRecord,
+  WorkflowEdge
 } from '@/types/api'
 import { bizTypeLabel, formatDateTime, formatMoney, orderStatusMeta, riskMeta } from '@/utils/format'
 
@@ -516,16 +664,24 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
-const activeTab = ref<'todo' | 'mine' | 'all' | 'processes'>('todo')
+const activeTab = ref<'todo' | 'done' | 'mine' | 'all' | 'processes'>('todo')
 const loading = ref(false)
 const loadingProcesses = ref(false)
 const exporting = ref(false)
 const batchApproving = ref(false)
 const todoTasks = ref<ApprovalTaskVO[]>([])
+const doneTasks = ref<ApprovalTaskVO[]>([])
 const orders = ref<OaApprovalOrder[]>([])
 const processes = ref<ProcessDefinitionVO[]>([])
-const users = ref<UserVO[]>([])
+const transferCandidates = ref<OaTransferCandidate[]>([])
 const selectedOrderIds = ref<number[]>([])
+const oaStats = reactive<OaStatsVO>({
+  todoCount: 0,
+  doneTodayCount: 0,
+  highRiskPendingCount: 0,
+  overdueCount: 0,
+  myPendingCount: 0
+})
 
 const filters = reactive({
   bizType: '',
@@ -541,6 +697,8 @@ const pagination = reactive({
 
 const newDrawerVisible = ref(false)
 const submittingOrder = ref(false)
+const uploadingAttach = ref(false)
+const attachInputRef = ref<HTMLInputElement | null>(null)
 const newForm = reactive({
   bizType: 'EXPENSE',
   processKey: '',
@@ -550,17 +708,21 @@ const newForm = reactive({
   days: 2,
   leaveType: 'ANNUAL',
   itemSpec: '',
-  reason: ''
+  reason: '',
+  ccUserIds: [] as number[],
+  attachments: [] as OaAttachment[]
 })
 
 const detailVisible = ref(false)
 const activeOrder = ref<OaApprovalOrder | null>(null)
 const timeline = ref<ProcessTimelineVO[]>([])
+const diagram = ref<OaDiagramVO | null>(null)
 const loadingTimeline = ref(false)
 const reAuditing = ref(false)
 const processingTask = ref(false)
 const transferring = ref(false)
 const withdrawing = ref(false)
+const reminding = ref(false)
 const taskComment = ref('')
 const transferTarget = ref('')
 
@@ -596,8 +758,73 @@ const displayRows = computed<OaApprovalOrder[]>(() => {
   if (activeTab.value === 'todo') {
     return todoTasks.value.map((t) => t.order).filter(Boolean)
   }
+  if (activeTab.value === 'done') {
+    return doneTasks.value.map((t) => t.order).filter(Boolean)
+  }
   return orders.value
 })
+
+const activeAttachments = computed<OaAttachment[]>(() => {
+  const raw = activeOrder.value?.attachmentsJson
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+})
+
+const diagramBox = computed(() => {
+  const ns = diagram.value?.nodes || []
+  if (ns.length === 0) return { minX: 0, minY: 0, width: 400, height: 120 }
+  const minX = Math.min(...ns.map((n) => n.x))
+  const minY = Math.min(...ns.map((n) => n.y))
+  const maxX = Math.max(...ns.map((n) => n.x + 148))
+  const maxY = Math.max(...ns.map((n) => n.y + 46))
+  return {
+    minX,
+    minY,
+    width: Math.max(400, maxX - minX + 36),
+    height: Math.max(96, maxY - minY + 36)
+  }
+})
+
+function diagramNodeState(nodeId: string): 'done' | 'active' | 'pending' {
+  if (diagram.value?.activeActivityIds.includes(nodeId)) return 'active'
+  if (diagram.value?.completedActivityIds.includes(nodeId)) return 'done'
+  return 'pending'
+}
+
+function diagramNodeStateLabel(nodeId: string): string {
+  const st = diagramNodeState(nodeId)
+  if (st === 'active') return '当前处理中'
+  if (st === 'done') return '已完成'
+  return '待流转'
+}
+
+function diagramEdgePath(edge: WorkflowEdge): string {
+  const ns = diagram.value?.nodes || []
+  const src = ns.find((n) => n.id === edge.source)
+  const tgt = ns.find((n) => n.id === edge.target)
+  if (!src || !tgt) return ''
+  const ox = diagramBox.value.minX - 16
+  const oy = diagramBox.value.minY - 16
+  const sx = src.x - ox + 148
+  const sy = src.y - oy + 23
+  const tx = tgt.x - ox
+  const ty = tgt.y - oy + 23
+  const dx = Math.max(24, Math.abs(tx - sx) * 0.45)
+  return `M ${sx} ${sy} C ${sx + dx} ${sy}, ${tx - dx} ${ty}, ${tx} ${ty}`
+}
+
+function isDiagramEdgeDone(edge: WorkflowEdge): boolean {
+  const srcDone = diagram.value?.completedActivityIds.includes(edge.source)
+  const tgtDoneOrActive =
+    diagram.value?.completedActivityIds.includes(edge.target) ||
+    diagram.value?.activeActivityIds.includes(edge.target)
+  return Boolean(srcDone && tgtDoneOrActive)
+}
 
 const pagedRows = computed<OaApprovalOrder[]>(() => {
   const start = (pagination.current - 1) * pagination.pageSize
@@ -633,8 +860,24 @@ async function loadTodo() {
   selectedOrderIds.value = []
 }
 
+async function loadDone() {
+  const { data } = await request.get<ApiResult<ApprovalTaskVO[]>>('/oa/approvals/done')
+  doneTasks.value = data.data || []
+}
+
+async function loadStats() {
+  try {
+    const { data } = await request.get<ApiResult<OaStatsVO>>('/oa/approvals/stats')
+    if (data.data) {
+      Object.assign(oaStats, data.data)
+    }
+  } catch {
+    // ignore stats errors
+  }
+}
+
 async function loadOrders() {
-  if (activeTab.value === 'todo' || activeTab.value === 'processes') return
+  if (activeTab.value === 'todo' || activeTab.value === 'done' || activeTab.value === 'processes') return
   loading.value = true
   try {
     const endpoint = activeTab.value === 'mine' ? '/oa/approvals/mine' : '/oa/approvals/all'
@@ -664,10 +907,10 @@ async function loadProcesses() {
 async function loadCurrent() {
   loading.value = true
   try {
-    await loadTodo()
+    await Promise.all([loadTodo(), loadDone(), loadStats()])
     if (activeTab.value === 'processes') {
       await loadProcesses()
-    } else if (activeTab.value !== 'todo') {
+    } else if (activeTab.value !== 'todo' && activeTab.value !== 'done') {
       await loadOrders()
     }
     pagination.current = 1
@@ -677,9 +920,16 @@ async function loadCurrent() {
 }
 
 function onTabChange(val: TabValue) {
-  activeTab.value = String(val) as 'todo' | 'mine' | 'all' | 'processes'
+  activeTab.value = String(val) as 'todo' | 'done' | 'mine' | 'all' | 'processes'
   selectedOrderIds.value = []
   pagination.current = 1
+  loadCurrent()
+}
+
+function jumpHighRiskPending() {
+  activeTab.value = 'all'
+  filters.status = 'PENDING'
+  filters.riskLevel = 'HIGH'
   loadCurrent()
 }
 
@@ -714,9 +964,75 @@ function openNewDrawer() {
   newForm.leaveType = 'ANNUAL'
   newForm.itemSpec = ''
   newForm.reason = ''
+  newForm.ccUserIds = []
+  newForm.attachments = []
   newDrawerVisible.value = true
   if (processes.value.length === 0) {
     loadProcesses()
+  }
+}
+
+function triggerAttachUpload() {
+  attachInputRef.value?.click()
+}
+
+async function onAttachmentFilePicked(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  uploadingAttach.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const { data } = await request.post<ApiResult<SysFileRecord>>('/oa/approvals/attachments', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    if (data.data) {
+      newForm.attachments.push({
+        id: data.data.id,
+        name: data.data.originalName,
+        size: data.data.fileSize,
+        ext: data.data.fileExt
+      })
+      MessagePlugin.success(`附件 ${data.data.originalName} 已上传`)
+    }
+  } finally {
+    uploadingAttach.value = false
+    input.value = ''
+  }
+}
+
+function removeNewAttachment(idx: number) {
+  newForm.attachments.splice(idx, 1)
+}
+
+async function downloadAttachment(att: OaAttachment) {
+  const res = await request.get(`/oa/approvals/attachments/${att.id}/download`, { responseType: 'blob' })
+  const url = URL.createObjectURL(new Blob([res.data]))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = att.name
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+function resubmitFromOrder(order: OaApprovalOrder) {
+  detailVisible.value = false
+  openNewDrawer()
+  newForm.bizType = order.bizType
+  newForm.processKey = order.processKey || ''
+  newForm.title = order.title.endsWith('（重提）') ? order.title : `${order.title}（重提）`
+  newForm.amount = Number(order.amount || 0)
+  newForm.city = order.city || ''
+  newForm.days = order.days || 1
+  newForm.leaveType = order.leaveType || 'ANNUAL'
+  newForm.itemSpec = order.itemSpec || ''
+  newForm.reason = order.reason || ''
+  try {
+    const parsed = order.attachmentsJson ? JSON.parse(order.attachmentsJson) : []
+    newForm.attachments = Array.isArray(parsed) ? parsed : []
+  } catch {
+    newForm.attachments = []
   }
 }
 
@@ -736,7 +1052,9 @@ async function submitOrder() {
       days: newForm.bizType === 'PURCHASE' || newForm.bizType === 'CONTRACT' ? 1 : newForm.days,
       leaveType: newForm.bizType === 'LEAVE' ? newForm.leaveType : null,
       itemSpec: newForm.bizType === 'PURCHASE' || newForm.bizType === 'CONTRACT' ? newForm.itemSpec.trim() : null,
-      reason: newForm.reason.trim()
+      reason: newForm.reason.trim(),
+      attachmentsJson: newForm.attachments.length > 0 ? JSON.stringify(newForm.attachments) : null,
+      ccUserIds: newForm.ccUserIds.length > 0 ? newForm.ccUserIds.join(',') : null
     })
     MessagePlugin.success(`单据 ${data.data.orderNo} 已提交，AI 预审评级：${riskMeta(data.data.aiRiskLevel).label}`)
     newDrawerVisible.value = false
@@ -756,8 +1074,29 @@ async function openDetail(order: OaApprovalOrder) {
   activeOrder.value = order
   taskComment.value = ''
   transferTarget.value = ''
+  diagram.value = null
   detailVisible.value = true
-  await loadTimeline(order.id)
+  await Promise.all([loadTimeline(order.id), loadDiagram(order.id)])
+}
+
+async function loadDiagram(orderId: number) {
+  try {
+    const { data } = await request.get<ApiResult<OaDiagramVO>>(`/oa/approvals/${orderId}/diagram`)
+    diagram.value = data.data || null
+  } catch {
+    diagram.value = null
+  }
+}
+
+async function remindOrder() {
+  if (!activeOrder.value) return
+  reminding.value = true
+  try {
+    await request.post(`/oa/approvals/${activeOrder.value.id}/remind`)
+    MessagePlugin.success('已向当前审批节点发送催办提醒')
+  } finally {
+    reminding.value = false
+  }
 }
 
 async function openDetailById(id: number) {
@@ -802,7 +1141,7 @@ async function completeTask(approved: boolean) {
     taskComment.value = ''
     MessagePlugin.success(approved ? '已同意通过' : '已驳回该审批单')
     await Promise.all([loadCurrent(), loadProcesses()])
-    await loadTimeline(data.data.id)
+    await Promise.all([loadTimeline(data.data.id), loadDiagram(data.data.id)])
   } finally {
     processingTask.value = false
   }
@@ -834,7 +1173,7 @@ async function withdrawOrder() {
     activeOrder.value = data.data
     MessagePlugin.success('审批单已撤回')
     await Promise.all([loadCurrent(), loadProcesses()])
-    await loadTimeline(data.data.id)
+    await Promise.all([loadTimeline(data.data.id), loadDiagram(data.data.id)])
   } finally {
     withdrawing.value = false
   }
@@ -974,6 +1313,8 @@ async function exportCsv() {
     const params: Record<string, string> = {}
     if (filters.bizType) params.bizType = filters.bizType
     if (filters.status) params.status = filters.status
+    if (filters.riskLevel) params.riskLevel = filters.riskLevel
+    if (filters.keyword.trim()) params.keyword = filters.keyword.trim()
     const res = await request.get('/oa/approvals/export', { params, responseType: 'blob' })
     const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
@@ -990,20 +1331,16 @@ async function exportCsv() {
 
 async function loadUsersForTransfer() {
   try {
-    const { data } = await request.get<ApiResult<PageResult<UserVO> | UserVO[]>>('/admin/users', {
-      params: { pageNum: 1, pageSize: 200 }
-    })
-    const payload = data.data
-    const list = Array.isArray(payload) ? payload : payload?.records || []
-    users.value = list.filter((u) => u.enabled && u.username !== authStore.user?.username)
+    const { data } = await request.get<ApiResult<OaTransferCandidate[]>>('/oa/approvals/transfer-candidates')
+    transferCandidates.value = (data.data || []).filter((u) => !u.isSelf)
   } catch {
-    users.value = []
+    transferCandidates.value = []
   }
 }
 
 onMounted(async () => {
   const tab = String(route.query.tab || '')
-  if (tab === 'todo' || tab === 'mine' || tab === 'all' || tab === 'processes') {
+  if (tab === 'todo' || tab === 'done' || tab === 'mine' || tab === 'all' || tab === 'processes') {
     activeTab.value = tab
   }
   if (route.query.risk) {
@@ -1265,6 +1602,178 @@ onMounted(async () => {
   padding-top: 14px;
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+}
+
+.oa-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.oa-kpi-item {
+  background: var(--ys-bg-surface);
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.oa-kpi-item:hover {
+  border-color: var(--ys-brand);
+}
+
+.oa-kpi-label {
+  font-size: 13px;
+  color: var(--ys-ink-secondary);
+}
+
+.oa-kpi-val {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ys-ink-primary);
+}
+
+.oa-kpi-item.is-danger .oa-kpi-val {
+  color: #d54941;
+}
+
+.oa-kpi-item.is-warn .oa-kpi-val {
+  color: #e37318;
+}
+
+.attach-uploader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.attach-hidden-input {
+  display: none;
+}
+
+.attach-tip {
+  font-size: 12px;
+  color: var(--ys-ink-muted);
+}
+
+.attach-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  width: 100%;
+}
+
+.attach-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--ys-bg-subtle);
+  border: 1px solid var(--ys-border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.attach-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diagram-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.diagram-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ys-ink-secondary);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legend-item .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.legend-item .dot.done {
+  background: #16a34a;
+}
+
+.legend-item .dot.active {
+  background: #0052d9;
+}
+
+.legend-item .dot.pending {
+  background: #cbd5e1;
+}
+
+.diagram-viewport {
+  overflow-x: auto;
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  background: var(--ys-bg-subtle);
+  padding: 8px;
+}
+
+.diagram-svg {
+  display: block;
+}
+
+.dg-node-rect {
+  fill: #ffffff;
+  stroke: #cbd5e1;
+  stroke-width: 1.5;
+}
+
+.dg-node-rect.done {
+  fill: #f0fdf4;
+  stroke: #16a34a;
+}
+
+.dg-node-rect.active {
+  fill: #eff6ff;
+  stroke: #0052d9;
+  stroke-width: 2;
+}
+
+.dg-node-title {
+  font-size: 12px;
+  font-weight: 600;
+  fill: #0f172a;
+}
+
+.dg-node-sub {
+  font-size: 10.5px;
+  fill: #64748b;
+}
+
+@media (max-width: 760px) {
+  .oa-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 540px) {

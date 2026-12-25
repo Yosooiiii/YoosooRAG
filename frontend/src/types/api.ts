@@ -291,7 +291,10 @@ export interface OaApprovalOrder {
   reason: string
   status: string
   currentNode?: string
+  processKey?: string
   processInstanceId?: string
+  attachmentsJson?: string
+  ccUserIds?: string
   aiRiskLevel?: string
   aiAuditSummary?: string
   aiMatchedRule?: string
@@ -300,11 +303,45 @@ export interface OaApprovalOrder {
   updatedAt?: string
 }
 
+export interface OaAttachment {
+  id: number
+  name: string
+  size?: number
+  ext?: string
+}
+
+export interface OaStatsVO {
+  todoCount: number
+  doneTodayCount: number
+  highRiskPendingCount: number
+  overdueCount: number
+  myPendingCount: number
+}
+
+export interface OaDiagramVO {
+  processKey?: string
+  nodes: WorkflowNode[]
+  edges: WorkflowEdge[]
+  completedActivityIds: string[]
+  activeActivityIds: string[]
+}
+
+export interface OaTransferCandidate {
+  id: number
+  username: string
+  nickname: string
+  deptId?: number
+  roleCode?: string
+  isSelf?: boolean
+}
+
 export interface ApprovalTaskVO {
   taskId: string
   taskName: string
+  assignee?: string
   processInstanceId: string
   createTime: string
+  endTime?: string
   order: OaApprovalOrder
 }
 

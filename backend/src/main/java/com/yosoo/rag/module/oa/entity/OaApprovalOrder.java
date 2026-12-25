@@ -28,7 +28,10 @@ public class OaApprovalOrder {
     private String reason;
     private String status;
     private String currentNode;
+    private String processKey;
     private String processInstanceId;
+    private String attachmentsJson;
+    private String ccUserIds;
     private String aiRiskLevel;
     private String aiAuditSummary;
     private String aiMatchedRule;

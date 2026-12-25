@@ -31,4 +31,8 @@ public class SubmitApprovalRequest {
 
     @NotBlank(message = "申请事由不能为空")
     private String reason;
+
+    private String attachmentsJson;
+
+    private String ccUserIds;
 }
