@@ -46,7 +46,7 @@ RUN apk add --no-cache tzdata curl \
     && adduser -S yosoo -G yosoo
 
 COPY --from=builder /build/target/*.jar /app/app.jar
-RUN chown -R yosoo:yosoo /app && chmod -R a+rX /app
+RUN mkdir -p /app/uploads && chown -R yosoo:yosoo /app && chmod -R a+rX /app
 
 USER yosoo
 

@@ -49,6 +49,7 @@ services:
       dockerfile: Dockerfile
     container_name: yosoo-backend-prod
     restart: unless-stopped
+    stop_grace_period: 30s
     mem_limit: 900m
     depends_on:
       postgres:
@@ -59,6 +60,8 @@ services:
       SERVER_PORT: 8080
       DB_HOST: postgres
       DB_PORT: 5432
+      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+      STORAGE_LOCAL_DIR: /app/uploads
       POSTGRES_DB: ${POSTGRES_DB:-yosoo_rag}
       POSTGRES_USER: ${POSTGRES_USER:-yosoo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
@@ -71,6 +74,8 @@ services:
       AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-BAAI/bge-m3}
       AI_EMBEDDING_DIMENSIONS: ${AI_EMBEDDING_DIMENSIONS:-1024}
       JAVA_OPTS: "-Xms256m -Xmx640m -XX:+UseG1GC -XX:MaxMetaspaceSize=192m -Djava.security.egd=file:/dev/./urandom"
+    volumes:
+      - backend_uploads:/app/uploads
     networks:
       - yosoo-net
     healthcheck:
@@ -116,3 +121,4 @@ networks:
 
 volumes:
   postgres_prod_data:
+  backend_uploads:
