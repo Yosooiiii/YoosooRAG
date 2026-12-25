@@ -10,8 +10,10 @@
   },
   "dependencies": {
     "axios": "^1.8.4",
-    "element-plus": "^2.9.8",
+    "marked": "^18.4.4",
     "pinia": "^3.0.1",
+    "tdesign-icons-vue-next": "^0.4.12",
+    "tdesign-vue-next": "^1.21.1",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0"
   },

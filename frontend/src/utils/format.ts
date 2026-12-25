@@ -1,0 +1,76 @@
+export function formatDateTime(val?: string | Date | null): string {
+  if (!val) return '-'
+  const d = typeof val === 'string' ? new Date(val.replace(' ', 'T')) : val
+  if (Number.isNaN(d.getTime())) return String(val)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+export function formatMoney(val?: number | string | null): string {
+  if (val === undefined || val === null || val === '') return '¥0.00'
+  const num = Number(val)
+  if (Number.isNaN(num)) return '¥0.00'
+  return `¥${num.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+export function formatFileSize(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return '-'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+export function roleLabel(role?: string): string {
+  const map: Record<string, string> = {
+    ADMIN: '系统管理员',
+    MANAGER: '部门经理',
+    FINANCE: '财务复核',
+    EMPLOYEE: '普通员工'
+  }
+  return role ? map[role] || role : '-'
+}
+
+export function bizTypeLabel(type?: string): string {
+  const map: Record<string, string> = {
+    EXPENSE: '差旅报销',
+    LEAVE: '考勤请假',
+    PURCHASE: '物资采购'
+  }
+  return type ? map[type] || type : '-'
+}
+
+export function orderStatusMeta(status?: string): { label: string; theme: 'warning' | 'success' | 'danger' | 'default' } {
+  const map: Record<string, { label: string; theme: 'warning' | 'success' | 'danger' | 'default' }> = {
+    PENDING: { label: '审批中', theme: 'warning' },
+    APPROVED: { label: '已通过', theme: 'success' },
+    REJECTED: { label: '已驳回', theme: 'danger' },
+    WITHDRAWN: { label: '已撤回', theme: 'default' }
+  }
+  return (status && map[status]) || { label: status || '-', theme: 'default' }
+}
+
+export function riskMeta(level?: string): { label: string; cls: string } {
+  const upper = (level || 'UNKNOWN').toUpperCase()
+  if (upper === 'LOW') return { label: '低风险', cls: 'ys-risk-low' }
+  if (upper === 'MEDIUM') return { label: '中风险', cls: 'ys-risk-medium' }
+  if (upper === 'HIGH') return { label: '高风险', cls: 'ys-risk-high' }
+  return { label: '待评估', cls: 'ys-risk-unknown' }
+}
+
+export function visibilityLabel(v?: string): string {
+  const map: Record<string, string> = {
+    PUBLIC: '全员可见',
+    DEPT: '仅本部门',
+    ADMIN_ONLY: '仅管理员'
+  }
+  return v ? map[v] || v : '-'
+}
+
+export function securityLabel(s?: string): string {
+  const map: Record<string, string> = {
+    PUBLIC: '公开',
+    INTERNAL: '内部',
+    CONFIDENTIAL: '机密'
+  }
+  return s ? map[s] || s : '-'
+}

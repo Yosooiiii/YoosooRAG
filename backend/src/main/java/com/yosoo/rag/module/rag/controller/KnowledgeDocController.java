@@ -2,10 +2,17 @@ package com.yosoo.rag.module.rag.controller;
 
 import com.yosoo.rag.common.api.Result;
 import com.yosoo.rag.common.security.SecurityContextHelper;
+import com.yosoo.rag.module.rag.dto.CategoryRequest;
+import com.yosoo.rag.module.rag.dto.ChunkUpdateRequest;
+import com.yosoo.rag.module.rag.dto.DocUpdateRequest;
+import com.yosoo.rag.module.rag.dto.ReindexRequest;
+import com.yosoo.rag.module.rag.entity.KbCategory;
+import com.yosoo.rag.module.rag.entity.KbChunk;
 import com.yosoo.rag.module.rag.entity.KnowledgeDoc;
 import com.yosoo.rag.module.rag.service.KnowledgeDocService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -13,35 +20,89 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
-@Tag(name = "2. 企业知识库管理 (RAG 离线入库)")
+@Tag(name = "2. 企业知识库与 Chunk Studio")
 @RestController
-@RequestMapping("/api/rag/docs")
+@RequestMapping("/api/rag")
 @RequiredArgsConstructor
 public class KnowledgeDocController {
 
     private final KnowledgeDocService knowledgeDocService;
 
-    @Operation(summary = "上传制度文档并执行解析、切片与向量入库（支持 PDF/Word/Markdown/TXT）")
-    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public Result<KnowledgeDoc> upload(@RequestPart("file") MultipartFile file,
-                                       @RequestParam(required = false) String title,
-                                       @RequestParam(defaultValue = "PUBLIC") String visibility,
-                                       @RequestParam(defaultValue = "INTERNAL") String securityLvl) {
-        return Result.ok(knowledgeDocService.uploadAndIndex(
-                file, title, visibility, securityLvl, SecurityContextHelper.getCurrentUser()
-        ));
+    @Operation(summary = "查询知识库分类列表")
+    @GetMapping("/categories")
+    public Result<List<KbCategory>> listCategories() {
+        return Result.ok(knowledgeDocService.listCategories());
+    }
+
+    @Operation(summary = "创建知识库分类")
+    @PostMapping("/categories")
+    public Result<KbCategory> createCategory(@Valid @RequestBody CategoryRequest request) {
+        return Result.ok(knowledgeDocService.createCategory(request, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "删除知识库分类")
+    @DeleteMapping("/categories/{id}")
+    public Result<Void> deleteCategory(@PathVariable Long id) {
+        knowledgeDocService.deleteCategory(id, SecurityContextHelper.getCurrentUser());
+        return Result.ok();
     }
 
     @Operation(summary = "查询当前用户有权访问的知识库文档列表")
-    @GetMapping
-    public Result<List<KnowledgeDoc>> list() {
-        return Result.ok(knowledgeDocService.listAccessibleDocs(SecurityContextHelper.getCurrentUser()));
+    @GetMapping("/docs")
+    public Result<List<KnowledgeDoc>> listDocs(@RequestParam(required = false) Long categoryId,
+                                               @RequestParam(required = false) String visibility,
+                                               @RequestParam(required = false) String keyword) {
+        return Result.ok(knowledgeDocService.listAccessibleDocs(
+                SecurityContextHelper.getCurrentUser(), categoryId, visibility, keyword
+        ));
     }
 
-    @Operation(summary = "删除指定知识库文档")
-    @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable Long id) {
+    @Operation(summary = "上传制度文档并执行解析、切片与索引入库")
+    @PostMapping(value = "/docs/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<KnowledgeDoc> upload(@RequestPart("file") MultipartFile file,
+                                       @RequestParam(required = false) String title,
+                                       @RequestParam(required = false) Long categoryId,
+                                       @RequestParam(defaultValue = "PUBLIC") String visibility,
+                                       @RequestParam(defaultValue = "INTERNAL") String securityLvl,
+                                       @RequestParam(required = false) Integer chunkSize,
+                                       @RequestParam(required = false) Integer chunkOverlap) {
+        return Result.ok(knowledgeDocService.uploadAndIndex(
+                file, title, categoryId, visibility, securityLvl, chunkSize, chunkOverlap,
+                SecurityContextHelper.getCurrentUser()
+        ));
+    }
+
+    @Operation(summary = "更新文档元数据并同步下级切片权限与分类")
+    @PutMapping("/docs/{id}")
+    public Result<KnowledgeDoc> updateDoc(@PathVariable Long id, @RequestBody DocUpdateRequest request) {
+        return Result.ok(knowledgeDocService.updateDoc(id, request, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "删除指定知识库文档及其全部切片")
+    @DeleteMapping("/docs/{id}")
+    public Result<Void> deleteDoc(@PathVariable Long id) {
         knowledgeDocService.deleteDoc(id, SecurityContextHelper.getCurrentUser());
         return Result.ok();
+    }
+
+    @Operation(summary = "查看指定文档的切片列表")
+    @GetMapping("/docs/{id}/chunks")
+    public Result<List<KbChunk>> listChunks(@PathVariable Long id) {
+        return Result.ok(knowledgeDocService.listChunks(id, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "人工修订单个知识库切片内容")
+    @PutMapping("/chunks/{chunkId}")
+    public Result<KbChunk> updateChunk(@PathVariable Long chunkId, @Valid @RequestBody ChunkUpdateRequest request) {
+        return Result.ok(knowledgeDocService.updateChunk(chunkId, request.getContent(), SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "按新参数重新切分并重建文档索引")
+    @PostMapping("/docs/{id}/reindex")
+    public Result<KnowledgeDoc> reindexDoc(@PathVariable Long id,
+                                           @RequestBody(required = false) ReindexRequest request) {
+        Integer chunkSize = request != null ? request.getChunkSize() : null;
+        Integer chunkOverlap = request != null ? request.getChunkOverlap() : null;
+        return Result.ok(knowledgeDocService.reindexDoc(id, chunkSize, chunkOverlap, SecurityContextHelper.getCurrentUser()));
     }
 }

@@ -11,6 +11,8 @@ public class LoginResponse {
     private Long userId;
     private String username;
     private String nickname;
+    private String email;
+    private String phone;
     private Long deptId;
     private String deptName;
     private String roleCode;

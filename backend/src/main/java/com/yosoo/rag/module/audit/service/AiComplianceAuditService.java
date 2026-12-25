@@ -1,39 +1,46 @@
 package com.yosoo.rag.module.audit.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yosoo.rag.common.config.YosooProperties;
 import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.module.audit.dto.ComplianceAuditResult;
 import com.yosoo.rag.module.oa.entity.OaApprovalOrder;
 import com.yosoo.rag.module.rag.dto.RagCitation;
 import com.yosoo.rag.module.rag.service.RagChatService;
+import com.yosoo.rag.module.system.service.SysConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
-/**
- * AI 合规预审引擎（打通企业 RAG 制度库与 OA 审批单据的核心服务）
- */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AiComplianceAuditService {
 
+    private static final Set<String> VALID_LEVELS = Set.of("LOW", "MEDIUM", "HIGH");
+    private static final String SYSTEM_PROMPT = """
+            你是企业制度与财务合规风控专家。请严格依据提供的企业制度与动态阈值审计审批单。
+            仅输出合法 JSON 对象，不要包含 Markdown 代码块或任何多余文字，字段必须为：
+            {"riskLevel":"LOW|MEDIUM|HIGH","summary":"...","matchedRule":"...","suggestion":"..."}
+            """;
+
     private final RagChatService ragChatService;
+    private final SysConfigService sysConfigService;
     private final YosooProperties properties;
     private final ObjectProvider<ChatClient.Builder> chatClientBuilderProvider;
+    private final ObjectMapper objectMapper;
 
-    /**
-     * 对指定审批单执行 RAG 制度检索 + AI 合规风险评估
-     */
     public ComplianceAuditResult auditOrder(OaApprovalOrder order) {
-        // 使用系统级公开/合规视角检索报销与费用制度
+        String bizType = normalizeBizType(order.getBizType());
         LoginUser auditPrincipal = LoginUser.builder()
                 .userId(order.getApplicantId())
                 .deptId(order.getDeptId())
@@ -41,107 +48,288 @@ public class AiComplianceAuditService {
                 .nickname("AI合规审计员")
                 .build();
 
-        String query = String.format("%s 报销 差旅 住宿 标准 %s 金额 %s",
-                order.getBizType(),
-                order.getCity() != null ? order.getCity() : "",
-                order.getAmount());
-        List<RagCitation> citations = ragChatService.retrieveAuthorizedCitations(query, auditPrincipal);
+        List<RagCitation> citations = ragChatService.retrieveAuthorizedCitations(buildRagQuery(bizType, order), auditPrincipal);
 
-        if (properties.getAi().isMockEnabled()) {
-            return executeMockAudit(order, citations);
+        BigDecimal tier1Limit = BigDecimal.valueOf(sysConfigService.getDouble("policy.tier1_hotel_limit", 600));
+        BigDecimal tier2Limit = BigDecimal.valueOf(sysConfigService.getDouble("policy.tier2_hotel_limit", 500));
+        BigDecimal tier3Limit = BigDecimal.valueOf(sysConfigService.getDouble("policy.tier3_hotel_limit", 350));
+        BigDecimal largeThreshold = BigDecimal.valueOf(sysConfigService.getDouble("policy.large_amount_threshold", 5000));
+
+        if (!properties.getAi().isMockEnabled()) {
+            ComplianceAuditResult llmResult = callLlmAudit(bizType, order, citations, tier1Limit, tier2Limit, tier3Limit, largeThreshold);
+            if (llmResult != null) {
+                return llmResult;
+            }
         }
 
+        return executeRuleAudit(bizType, order, citations, tier1Limit, tier2Limit, tier3Limit, largeThreshold);
+    }
+
+    private ComplianceAuditResult callLlmAudit(String bizType,
+                                               OaApprovalOrder order,
+                                               List<RagCitation> citations,
+                                               BigDecimal tier1Limit,
+                                               BigDecimal tier2Limit,
+                                               BigDecimal tier3Limit,
+                                               BigDecimal largeThreshold) {
         try {
+            ChatClient.Builder builder = chatClientBuilderProvider.getIfAvailable();
+            if (builder == null) {
+                return null;
+            }
+
             String rulesContext = citations.stream()
                     .map(c -> String.format("《%s》：%s", c.getTitle(), c.getSnippet()))
                     .collect(Collectors.joining("\n---\n"));
 
             String prompt = """
-                    请你作为企业财务与合规风控专家，根据下方【企业制度原文】审核这张【员工报销申请单】，
-                    并严格输出 JSON 结构化字段：riskLevel(只能是 LOW / MEDIUM / HIGH), summary, matchedRule, suggestion。
-
                     【企业制度原文】
                     %s
 
-                    【员工申请单】
-                    - 标题：%s
+                    【系统实时生效阈值】
+                    - 一线城市住宿上限：%s 元/晚
+                    - 新一线/重点城市住宿上限：%s 元/晚
+                    - 其他地级市住宿上限：%s 元/晚
+                    - 报销大额财务复核阈值：%s 元
+
+                    【待审申请单】
+                    - 单号：%s
                     - 业务类型：%s
-                    - 出差城市：%s
+                    - 标题：%s
+                    - 金额：%s 元
+                    - 城市：%s
                     - 天数：%d
-                    - 申请总金额：%s 元
+                    - 请假类型：%s
+                    - 采购规格：%s
                     - 申请事由：%s
                     """.formatted(
                     rulesContext.isBlank() ? "（暂未检索到制度条款）" : rulesContext,
-                    order.getTitle(),
-                    order.getBizType(),
-                    order.getCity() != null ? order.getCity() : "未填写",
+                    tier1Limit.stripTrailingZeros().toPlainString(),
+                    tier2Limit.stripTrailingZeros().toPlainString(),
+                    tier3Limit.stripTrailingZeros().toPlainString(),
+                    largeThreshold.stripTrailingZeros().toPlainString(),
+                    safeStr(order.getOrderNo()),
+                    bizType,
+                    safeStr(order.getTitle()),
+                    order.getAmount() != null ? order.getAmount().toPlainString() : "0",
+                    safeStr(order.getCity()),
                     order.getDays() != null ? order.getDays() : 1,
-                    order.getAmount(),
-                    order.getReason()
+                    safeStr(order.getLeaveType()),
+                    safeStr(order.getItemSpec()),
+                    safeStr(order.getReason())
             );
 
-            ChatClient chatClient = chatClientBuilderProvider.getObject().build();
-            ComplianceAuditResult result = chatClient.prompt()
+            String raw = builder.build()
+                    .prompt()
+                    .system(SYSTEM_PROMPT)
                     .user(prompt)
                     .call()
-                    .entity(ComplianceAuditResult.class);
-            if (result != null && result.getRiskLevel() != null) {
-                return result;
-            }
+                    .content();
+
+            return parseAuditResult(raw);
         } catch (Exception ex) {
-            log.warn("调用真实大模型执行合规预审失败，自动降级为规则引擎兜底: {}", ex.getMessage());
+            log.warn("DeepSeek AI 合规预审调用失败，降级为规则引擎: {}", ex.getMessage());
+            return null;
         }
-        return executeMockAudit(order, citations);
     }
 
-    /**
-     * 演示/降级兜底合规审计：按内置差旅标准计算日均住宿费与大额阈值，保证离线可完整演示
-     */
-    private ComplianceAuditResult executeMockAudit(OaApprovalOrder order, List<RagCitation> citations) {
+    private ComplianceAuditResult parseAuditResult(String raw) throws Exception {
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
+        String cleaned = raw.trim();
+        if (cleaned.startsWith("```")) {
+            cleaned = cleaned.replaceFirst("^```(?:json)?\\s*", "").replaceFirst("\\s*```$", "").trim();
+        }
+        int start = cleaned.indexOf('{');
+        int end = cleaned.lastIndexOf('}');
+        if (start >= 0 && end > start) {
+            cleaned = cleaned.substring(start, end + 1);
+        }
+
+        ComplianceAuditResult result = objectMapper.readValue(cleaned, ComplianceAuditResult.class);
+        if (result == null || !StringUtils.hasText(result.getRiskLevel())) {
+            return null;
+        }
+        String level = result.getRiskLevel().trim().toUpperCase();
+        if (!VALID_LEVELS.contains(level)) {
+            return null;
+        }
+        result.setRiskLevel(level);
+        return result;
+    }
+
+    private ComplianceAuditResult executeRuleAudit(String bizType,
+                                                   OaApprovalOrder order,
+                                                   List<RagCitation> citations,
+                                                   BigDecimal tier1Limit,
+                                                   BigDecimal tier2Limit,
+                                                   BigDecimal tier3Limit,
+                                                   BigDecimal largeThreshold) {
+        return switch (bizType) {
+            case "LEAVE" -> auditLeave(order, citations);
+            case "PURCHASE" -> auditPurchase(order, citations);
+            default -> auditExpense(order, citations, tier1Limit, tier2Limit, tier3Limit, largeThreshold);
+        };
+    }
+
+    private ComplianceAuditResult auditExpense(OaApprovalOrder order,
+                                               List<RagCitation> citations,
+                                               BigDecimal tier1Limit,
+                                               BigDecimal tier2Limit,
+                                               BigDecimal tier3Limit,
+                                               BigDecimal largeThreshold) {
+        BigDecimal amount = order.getAmount() != null ? order.getAmount() : BigDecimal.ZERO;
         int days = (order.getDays() != null && order.getDays() > 0) ? order.getDays() : 1;
-        BigDecimal dailyAvg = order.getAmount().divide(BigDecimal.valueOf(days), 2, RoundingMode.HALF_UP);
+        BigDecimal dailyAvg = amount.divide(BigDecimal.valueOf(days), 2, RoundingMode.HALF_UP);
         String city = order.getCity() != null ? order.getCity() : "";
-        String matchedDoc = citations.isEmpty()
-                ? "《2026年员工差旅费报销管理制度》第4.1-4.2条"
-                : "《" + citations.getFirst().getTitle() + "》";
+        String matchedDoc = resolveMatchedDoc(citations, "《2026年员工差旅费报销管理制度》第4.1-4.2条");
+        BigDecimal cityLimit = resolveCityLimit(city, tier1Limit, tier2Limit, tier3Limit);
 
-        BigDecimal cityLimit = resolveCityLimit(city);
-
-        if (order.getAmount().compareTo(new BigDecimal("5000")) > 0) {
+        if (amount.compareTo(largeThreshold) > 0) {
             return ComplianceAuditResult.builder()
                     .riskLevel("HIGH")
-                    .summary(String.format("单笔金额 %.2f 元超过 5000 元大额阈值（日均 %.2f 元）。", order.getAmount(), dailyAvg))
-                    .matchedRule(matchedDoc + "：单笔报销超过 5000 元须经财务复核/高层加签。")
-                    .suggestion("系统已自动将本单标记为 HIGH 风险，经理同意后将强制流转至【财务部合规复核】节点。")
+                    .summary(String.format("单笔报销 %.2f 元超过大额阈值 %.2f 元（日均 %.2f 元）。", amount, largeThreshold, dailyAvg))
+                    .matchedRule(matchedDoc + "：单笔报销超过 " + largeThreshold.stripTrailingZeros().toPlainString() + " 元须经财务部复核。")
+                    .suggestion("已标记 HIGH 风险，经理同意后将自动流转至【财务部合规复核】节点。")
                     .build();
         }
 
         if (dailyAvg.compareTo(cityLimit) > 0) {
             return ComplianceAuditResult.builder()
                     .riskLevel("HIGH")
-                    .summary(String.format("出差城市【%s】日均费用 %.2f 元，超出制度标准上限 %.2f 元/晚。",
-                            city.isBlank() ? "默认地级市" : city, dailyAvg, cityLimit))
-                    .matchedRule(matchedDoc + "：一线 600 元/晚，青岛/济南 500 元/晚，其他地级市 350 元/晚。")
-                    .suggestion("建议核实是否有特殊展会/旺季情况说明；若批准，流程将自动追加财务复核。")
+                    .summary(String.format("出差城市【%s】日均费用 %.2f 元，超出标准上限 %.2f 元/晚。",
+                            city.isBlank() ? "其他地级市" : city, dailyAvg, cityLimit))
+                    .matchedRule(String.format("%s：一线 %s 元/晚，重点城市 %s 元/晚，其他地级市 %s 元/晚。",
+                            matchedDoc,
+                            tier1Limit.stripTrailingZeros().toPlainString(),
+                            tier2Limit.stripTrailingZeros().toPlainString(),
+                            tier3Limit.stripTrailingZeros().toPlainString()))
+                    .suggestion("建议核实书面超标说明；批准后将自动追加财务部合规复核。")
                     .build();
         }
 
         return ComplianceAuditResult.builder()
                 .riskLevel("LOW")
-                .summary(String.format("单笔 %.2f 元（日均 %.2f 元），未超过【%s】标准上限 %.2f 元/晚，符合公司制度。",
-                        order.getAmount(), dailyAvg, city.isBlank() ? "默认城市" : city, cityLimit))
-                .matchedRule(matchedDoc + "：费用在合规标准范围内。")
-                .suggestion("合规风险较低，经理核对发票真实性后可直接审批通过。")
+                .summary(String.format("单笔 %.2f 元（日均 %.2f 元），未超过【%s】上限 %.2f 元/晚，符合制度要求。",
+                        amount, dailyAvg, city.isBlank() ? "默认城市" : city, cityLimit))
+                .matchedRule(matchedDoc + "：报销金额与住宿标准均在合规范围内。")
+                .suggestion("合规风险较低，经理核对票据后可直接审批通过。")
                 .build();
     }
 
-    private BigDecimal resolveCityLimit(String city) {
-        if (city.contains("北京") || city.contains("上海") || city.contains("深圳")) {
-            return new BigDecimal("600");
+    private ComplianceAuditResult auditLeave(OaApprovalOrder order, List<RagCitation> citations) {
+        int days = (order.getDays() != null && order.getDays() > 0) ? order.getDays() : 1;
+        String leaveType = safeStr(order.getLeaveType());
+        String reason = safeStr(order.getReason());
+        String matchedDoc = resolveMatchedDoc(citations, "《2026年员工考勤与休假管理办法》第3.1-3.2条");
+
+        boolean isSick = leaveType.contains("病") || leaveType.equalsIgnoreCase("SICK")
+                || safeStr(order.getTitle()).contains("病假") || reason.contains("病假");
+        boolean hasHospitalNote = containsAny(reason, "医院", "诊断", "证明", "病历", "休假建议");
+
+        if (days > 3) {
+            String extra = (isSick && !hasHospitalNote) ? "且病假未注明二级以上医院诊断证明。" : "须追加总监级审批。";
+            return ComplianceAuditResult.builder()
+                    .riskLevel("HIGH")
+                    .summary(String.format("申请【%s】共 %d 天，超过部门经理 3 天审批上限，%s",
+                            leaveType.equals("未填写") ? "请假" : leaveType, days, extra))
+                    .matchedRule(matchedDoc + "：连续请假超过 3 天须在经理审批后追加综合管理部总监复核。")
+                    .suggestion("已标记 HIGH 风险，部门经理通过后将自动流转至【综合管理部总监复核】。")
+                    .build();
         }
-        if (city.contains("青岛") || city.contains("济南") || city.contains("杭州") || city.contains("南京")) {
-            return new BigDecimal("500");
+
+        if (isSick && days > 2 && !hasHospitalNote) {
+            return ComplianceAuditResult.builder()
+                    .riskLevel("MEDIUM")
+                    .summary(String.format("病假申请 %d 天（超过 2 天），事由中未见二级及以上医院诊断证明说明。", days))
+                    .matchedRule(matchedDoc + "：连续病假超过 2 天必须提供二级及以上医院出具的诊断证明与休假建议书。")
+                    .suggestion("建议审批前要求员工补充医院诊断证明材料。")
+                    .build();
         }
-        return new BigDecimal("350");
+
+        return ComplianceAuditResult.builder()
+                .riskLevel("LOW")
+                .summary(String.format("请假 %d 天（类型：%s），符合公司考勤与休假审批标准。", days, leaveType))
+                .matchedRule(matchedDoc + "：3 天及以内常规请假由部门经理审批即可生效。")
+                .suggestion("合规风险较低，部门经理确认工作交接后可直接审批。")
+                .build();
+    }
+
+    private ComplianceAuditResult auditPurchase(OaApprovalOrder order, List<RagCitation> citations) {
+        BigDecimal amount = order.getAmount() != null ? order.getAmount() : BigDecimal.ZERO;
+        String text = safeStr(order.getReason()) + " " + safeStr(order.getItemSpec());
+        String matchedDoc = resolveMatchedDoc(citations, "《研发与办公设备采购管理规范》第2.1条");
+        boolean hasQuoteComparison = containsAny(text, "比价", "报价", "两家", "三家", "询价", "供应商对比");
+
+        if (amount.compareTo(new BigDecimal("10000")) > 0) {
+            return ComplianceAuditResult.builder()
+                    .riskLevel("HIGH")
+                    .summary(String.format("采购金额 %.2f 元超过 10000 元大额采购门槛，需执行正式招采合同评审。", amount))
+                    .matchedRule(matchedDoc + "：单笔采购超 10000 元须走正式招采合同评审并由经理与财务双审批。")
+                    .suggestion("请重点核查供应商资质、多方比价记录及合同评审附件。")
+                    .build();
+        }
+
+        if (amount.compareTo(new BigDecimal("3000")) > 0 && !hasQuoteComparison) {
+            return ComplianceAuditResult.builder()
+                    .riskLevel("MEDIUM")
+                    .summary(String.format("采购金额 %.2f 元超过 3000 元，但申请事由及规格中未体现至少两家供应商比价说明。", amount))
+                    .matchedRule(matchedDoc + "：采购预算超过 3000 元须列明至少两家供应商比价说明。")
+                    .suggestion("建议退回补充两家以上供应商比价信息，或审批时备注核验意见。")
+                    .build();
+        }
+
+        return ComplianceAuditResult.builder()
+                .riskLevel("LOW")
+                .summary(String.format("采购金额 %.2f 元，用途及比价要素基本完整，符合采购规范。", amount))
+                .matchedRule(matchedDoc + "：常规采购由部门经理及财务部复核预算后执行。")
+                .suggestion("合规风险较低，按标准流程由经理审批并交财务复核预算即可。")
+                .build();
+    }
+
+    private String buildRagQuery(String bizType, OaApprovalOrder order) {
+        return switch (bizType) {
+            case "LEAVE" -> String.format("请假 考勤 休假 年假 病假 %s %d天", safeStr(order.getLeaveType()),
+                    order.getDays() != null ? order.getDays() : 1);
+            case "PURCHASE" -> String.format("采购 设备 预算 比价 供应商 %s %s", safeStr(order.getItemSpec()),
+                    order.getAmount() != null ? order.getAmount() : BigDecimal.ZERO);
+            default -> String.format("差旅 报销 住宿 标准 财务 %s %s", safeStr(order.getCity()),
+                    order.getAmount() != null ? order.getAmount() : BigDecimal.ZERO);
+        };
+    }
+
+    private BigDecimal resolveCityLimit(String city, BigDecimal tier1, BigDecimal tier2, BigDecimal tier3) {
+        if (containsAny(city, "北京", "上海", "深圳", "广州")) {
+            return tier1;
+        }
+        if (containsAny(city, "青岛", "济南", "杭州", "南京")) {
+            return tier2;
+        }
+        return tier3;
+    }
+
+    private String resolveMatchedDoc(List<RagCitation> citations, String fallback) {
+        return citations.isEmpty() ? fallback : "《" + citations.getFirst().getTitle() + "》";
+    }
+
+    private boolean containsAny(String text, String... keywords) {
+        if (!StringUtils.hasText(text)) {
+            return false;
+        }
+        for (String kw : keywords) {
+            if (text.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String normalizeBizType(String bizType) {
+        return StringUtils.hasText(bizType) ? bizType.trim().toUpperCase() : "EXPENSE";
+    }
+
+    private String safeStr(String value) {
+        return StringUtils.hasText(value) ? value : "未填写";
     }
 }

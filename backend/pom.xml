@@ -78,10 +78,15 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
-        <!-- ==================== 2. 数据持久层 (PostgreSQL + MyBatis-Plus) ==================== -->
+        <!-- ==================== 2. 数据持久层 (PostgreSQL + MyBatis-Plus + 可选 H2 零依赖预览) ==================== -->
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
             <scope>runtime</scope>
         </dependency>
         <dependency>

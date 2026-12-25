@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:flowable="http://flowable.org/bpmn"
+             targetNamespace="http://yosoo.com/oa/processes">
+    <process id="leaveApprovalProcess" name="员工请假审批流（含AI考勤合规预审）" isExecutable="true">
+        <startEvent id="startEvent" name="员工发起请假"/>
+        <sequenceFlow id="f1" sourceRef="startEvent" targetRef="aiComplianceAuditTask"/>
+        <serviceTask id="aiComplianceAuditTask" name="AI 考勤制度预审" flowable:delegateExpression="${aiComplianceAuditDelegate}"/>
+        <sequenceFlow id="f2" sourceRef="aiComplianceAuditTask" targetRef="deptManagerApproveTask"/>
+        <userTask id="deptManagerApproveTask" name="部门经理审批" flowable:candidateGroups="MANAGER,ADMIN"/>
+        <sequenceFlow id="f3" sourceRef="deptManagerApproveTask" targetRef="managerGw"/>
+        <exclusiveGateway id="managerGw" name="经理决定"/>
+        <sequenceFlow id="f4" sourceRef="managerGw" targetRef="endRejected">
+            <conditionExpression xsi:type="tFormalExpression">${!approved}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="f5" sourceRef="managerGw" targetRef="directorApproveTask">
+            <conditionExpression xsi:type="tFormalExpression">${approved &amp;&amp; (days > 3 || aiRiskLevel == 'HIGH')}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="f6" sourceRef="managerGw" targetRef="endApproved">
+            <conditionExpression xsi:type="tFormalExpression">${approved &amp;&amp; days &lt;= 3 &amp;&amp; aiRiskLevel != 'HIGH'}</conditionExpression>
+        </sequenceFlow>
+        <userTask id="directorApproveTask" name="综合管理部总监复核" flowable:candidateGroups="ADMIN"/>
+        <sequenceFlow id="f7" sourceRef="directorApproveTask" targetRef="directorGw"/>
+        <exclusiveGateway id="directorGw" name="总监决定"/>
+        <sequenceFlow id="f8" sourceRef="directorGw" targetRef="endApproved">
+            <conditionExpression xsi:type="tFormalExpression">${approved}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="f9" sourceRef="directorGw" targetRef="endRejected">
+            <conditionExpression xsi:type="tFormalExpression">${!approved}</conditionExpression>
+        </sequenceFlow>
+        <endEvent id="endApproved" name="审批通过"/>
+        <endEvent id="endRejected" name="审批驳回"/>
+    </process>
+</definitions>

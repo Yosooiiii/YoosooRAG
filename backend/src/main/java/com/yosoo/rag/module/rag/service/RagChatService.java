@@ -1,238 +1,531 @@
 package com.yosoo.rag.module.rag.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yosoo.rag.common.api.ErrorCode;
 import com.yosoo.rag.common.config.YosooProperties;
+import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
-import com.yosoo.rag.module.rag.dto.RagChatRequest;
-import com.yosoo.rag.module.rag.dto.RagChatResponse;
-import com.yosoo.rag.module.rag.dto.RagCitation;
-import com.yosoo.rag.module.rag.entity.KnowledgeDoc;
-import com.yosoo.rag.module.rag.pipeline.AclFilterBuilder;
+import com.yosoo.rag.module.rag.dto.*;
+import com.yosoo.rag.module.rag.entity.RagMessage;
+import com.yosoo.rag.module.rag.entity.RagSession;
+import com.yosoo.rag.module.rag.mapper.RagMessageMapper;
+import com.yosoo.rag.module.rag.mapper.RagSessionMapper;
+import com.yosoo.rag.module.rag.pipeline.HybridRetriever;
+import com.yosoo.rag.module.system.service.SysConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.document.Document;
-import org.springframework.ai.vectorstore.SearchRequest;
-import org.springframework.ai.vectorstore.VectorStore;
-import org.springframework.ai.vectorstore.filter.Filter;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-/**
- * 企业级 RAG 在线检索与生成服务（带 ACL 权限隔离 + 引用溯源 + SSE 流式输出）
- */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class RagChatService {
 
-    private static final String SYSTEM_PROMPT = """
-            你是 YoosooRAG 企业制度智能助手。请严格遵循以下规则回答员工提问：
-            1. 只能依据下方【参考企业制度】中的内容进行回答，严禁编造公司未规定的条款（杜绝幻觉）。
-            2. 如果参考资料中没有找到相关信息，请直接回答“当前您的权限范围内未检索到相关公司制度，请联系综合管理部或确认文档权限”。
-            3. 回答末尾请清晰列出引用的制度名称。
-            """;
+    private static final String DEFAULT_SYSTEM_PROMPT =
+            "你是 YoosooRAG 企业制度与流程助手。严格依据参考资料回答，禁止编造公司未规定的条款，回答末尾注明引用制度标题。";
+    private static final int MEMORY_WINDOW = 6;
+    private static final List<String> KNOWN_CITIES = List.of(
+            "北京", "上海", "深圳", "广州", "青岛", "济南", "杭州", "南京",
+            "成都", "武汉", "西安", "潍坊", "苏州", "重庆", "天津", "厦门", "长沙", "郑州", "合肥", "宁波"
+    );
 
-    private final KnowledgeDocService knowledgeDocService;
-    private final AclFilterBuilder aclFilterBuilder;
+    private final HybridRetriever hybridRetriever;
+    private final RagSessionMapper sessionMapper;
+    private final RagMessageMapper messageMapper;
+    private final SysConfigService sysConfigService;
     private final YosooProperties properties;
-    private final ObjectProvider<VectorStore> vectorStoreProvider;
     private final ObjectProvider<ChatClient.Builder> chatClientBuilderProvider;
     private final ObjectMapper objectMapper;
 
-    /**
-     * 核心检索方法（供在线问答和 OA 合规预审复用）：严格遵守当前用户 ACL 权限
-     */
     public List<RagCitation> retrieveAuthorizedCitations(String query, LoginUser user) {
-        if (properties.getAi().isMockEnabled()) {
-            return mockRetrieve(query, user);
-        }
+        return retrieveAuthorizedCitations(query, user, null);
+    }
 
-        VectorStore vectorStore = vectorStoreProvider.getIfAvailable();
-        if (vectorStore == null) {
-            return mockRetrieve(query, user);
-        }
+    public List<RagCitation> retrieveAuthorizedCitations(String query, LoginUser user, Long categoryId) {
+        return hybridRetriever.retrieve(query, user, categoryId);
+    }
 
-        Filter.Expression aclFilter = aclFilterBuilder.buildVectorFilter(user);
-        SearchRequest.Builder reqBuilder = SearchRequest.builder()
-                .query(query)
-                .topK(properties.getAi().getTopK())
-                .similarityThreshold(properties.getAi().getSimilarityThreshold());
-        if (aclFilter != null) {
-            reqBuilder.filterExpression(aclFilter);
-        }
+    public List<RagSession> listSessions(LoginUser user) {
+        return sessionMapper.selectList(new LambdaQueryWrapper<RagSession>()
+                .eq(RagSession::getUserId, user.getUserId())
+                .orderByDesc(RagSession::getUpdatedAt, RagSession::getId));
+    }
 
-        List<Document> matchedDocs = vectorStore.similaritySearch(reqBuilder.build());
-        return matchedDocs.stream()
-                .map(doc -> {
-                    Map<String, Object> meta = doc.getMetadata();
-                    Long docId = meta.get("docId") instanceof Number n ? n.longValue() : null;
-                    String title = String.valueOf(meta.getOrDefault("title", "未命名企业制度"));
-                    String visibility = String.valueOf(meta.getOrDefault("visibility", "PUBLIC"));
-                    Double score = doc.getScore();
-                    return RagCitation.builder()
-                            .docId(docId)
-                            .title(title)
-                            .visibility(visibility)
-                            .snippet(doc.getText())
-                            .score(score != null ? score : 0.0)
-                            .build();
-                })
+    @Transactional(rollbackFor = Exception.class)
+    public RagSession createSession(SessionRequest req, LoginUser user) {
+        LocalDateTime now = LocalDateTime.now();
+        RagSession session = new RagSession();
+        session.setUserId(user.getUserId());
+        session.setTitle(req != null && StringUtils.hasText(req.getTitle()) ? req.getTitle().trim() : "新对话");
+        session.setCategoryId(req != null ? req.getCategoryId() : null);
+        session.setCreatedAt(now);
+        session.setUpdatedAt(now);
+        sessionMapper.insert(session);
+        return session;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public RagSession updateSession(Long id, SessionRequest req, LoginUser user) {
+        RagSession session = requireOwnedSession(id, user);
+        if (StringUtils.hasText(req.getTitle())) {
+            session.setTitle(req.getTitle().trim());
+        }
+        if (req.getCategoryId() != null) {
+            session.setCategoryId(req.getCategoryId());
+        }
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionMapper.updateById(session);
+        return session;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteSession(Long id, LoginUser user) {
+        requireOwnedSession(id, user);
+        messageMapper.delete(new LambdaQueryWrapper<RagMessage>().eq(RagMessage::getSessionId, id));
+        sessionMapper.deleteById(id);
+    }
+
+    public List<RagMessageVO> listMessages(Long sessionId, LoginUser user) {
+        requireOwnedSession(sessionId, user);
+        List<RagMessage> messages = messageMapper.selectList(new LambdaQueryWrapper<RagMessage>()
+                .eq(RagMessage::getSessionId, sessionId)
+                .orderByAsc(RagMessage::getId));
+        return messages.stream()
+                .map(m -> RagMessageVO.builder()
+                        .id(m.getId())
+                        .sessionId(m.getSessionId())
+                        .role(m.getRole())
+                        .content(m.getContent())
+                        .citations(parseCitations(m.getCitationsJson()))
+                        .createdAt(m.getCreatedAt())
+                        .build())
                 .toList();
     }
 
-    /**
-     * 同步问答接口（返回完整回答 + 溯源列表）
-     */
     public RagChatResponse chat(RagChatRequest request, LoginUser user) {
-        List<RagCitation> citations = retrieveAuthorizedCitations(request.getQuestion(), user);
+        RagSession session = resolveOrCreateSession(request, user);
+        Long effectiveCategoryId = request.getCategoryId() != null ? request.getCategoryId() : session.getCategoryId();
+
+        List<Message> history = loadRecentHistory(session.getId());
+        saveMessage(session.getId(), "user", request.getQuestion(), null);
+
+        List<RagCitation> citations = retrieveAuthorizedCitations(request.getQuestion(), user, effectiveCategoryId);
         boolean mock = properties.getAi().isMockEnabled();
+        String answer;
 
         if (mock) {
-            return RagChatResponse.builder()
-                    .answer(buildMockAnswer(request.getQuestion(), citations, user))
-                    .citations(citations)
-                    .mockMode(true)
-                    .build();
+            answer = buildMockAnswer(request.getQuestion(), citations, user);
+        } else {
+            try {
+                String systemPrompt = sysConfigService.getString("ai.system_prompt", DEFAULT_SYSTEM_PROMPT);
+                double temperature = sysConfigService.getDouble("ai.temperature", 0.2);
+                ChatClient chatClient = chatClientBuilderProvider.getObject().build();
+                answer = chatClient.prompt()
+                        .system(systemPrompt)
+                        .options(ChatOptions.builder().temperature(temperature).build())
+                        .messages(history)
+                        .user(buildUserPrompt(request.getQuestion(), citations))
+                        .call()
+                        .content();
+            } catch (Exception ex) {
+                log.error("DeepSeek 同步问答调用失败: {}", ex.getMessage(), ex);
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "AI 大模型调用失败: " + ex.getMessage());
+            }
         }
 
-        ChatClient chatClient = chatClientBuilderProvider.getObject().build();
-        String answer = chatClient.prompt()
-                .system(SYSTEM_PROMPT)
-                .user(buildUserPrompt(request.getQuestion(), citations))
-                .call()
-                .content();
+        saveMessage(session.getId(), "assistant", answer, toCitationsJson(citations));
+        touchSession(session);
 
         return RagChatResponse.builder()
+                .sessionId(session.getId())
                 .answer(answer)
                 .citations(citations)
-                .mockMode(false)
+                .mockMode(mock)
                 .build();
     }
 
-    /**
-     * SSE 流式问答接口（打字机逐字推送，并在最后发送 citations 事件）
-     */
     public SseEmitter streamChat(RagChatRequest request, LoginUser user) {
-        SseEmitter emitter = new SseEmitter(60_000L);
-        List<RagCitation> citations = retrieveAuthorizedCitations(request.getQuestion(), user);
+        SseEmitter emitter = new SseEmitter(120_000L);
+        RagSession session = resolveOrCreateSession(request, user);
+        Long effectiveCategoryId = request.getCategoryId() != null ? request.getCategoryId() : session.getCategoryId();
+
+        List<Message> history = loadRecentHistory(session.getId());
+        saveMessage(session.getId(), "user", request.getQuestion(), null);
+
+        List<RagCitation> citations = retrieveAuthorizedCitations(request.getQuestion(), user, effectiveCategoryId);
+        boolean mock = properties.getAi().isMockEnabled();
+        String systemPrompt = sysConfigService.getString("ai.system_prompt", DEFAULT_SYSTEM_PROMPT);
+        double temperature = sysConfigService.getDouble("ai.temperature", 0.2);
 
         CompletableFuture.runAsync(() -> {
+            StringBuilder fullAnswer = new StringBuilder();
             try {
-                // 先推送命中的引用溯源，前端可立即展示“正在参考以下制度...”
+                emitter.send(SseEmitter.event()
+                        .name("session")
+                        .data(objectMapper.writeValueAsString(Map.of("sessionId", session.getId()))));
+
                 emitter.send(SseEmitter.event()
                         .name("citations")
                         .data(objectMapper.writeValueAsString(citations)));
 
-                if (properties.getAi().isMockEnabled()) {
+                if (mock) {
                     String mockText = buildMockAnswer(request.getQuestion(), citations, user);
                     for (int i = 0; i < mockText.length(); i += 6) {
-                        String chunk = mockText.substring(i, Math.min(i + 6, mockText.length()));
-                        emitter.send(SseEmitter.event().name("message").data(chunk));
-                        Thread.sleep(35);
+                        String token = mockText.substring(i, Math.min(i + 6, mockText.length()));
+                        fullAnswer.append(token);
+                        emitter.send(SseEmitter.event()
+                                .name("message")
+                                .data(objectMapper.writeValueAsString(Map.of("token", token))));
+                        Thread.sleep(25);
                     }
                 } else {
                     ChatClient chatClient = chatClientBuilderProvider.getObject().build();
                     chatClient.prompt()
-                            .system(SYSTEM_PROMPT)
+                            .system(systemPrompt)
+                            .options(ChatOptions.builder().temperature(temperature).build())
+                            .messages(history)
                             .user(buildUserPrompt(request.getQuestion(), citations))
                             .stream()
                             .content()
                             .toStream()
                             .forEach(token -> {
+                                if (token == null || token.isEmpty()) {
+                                    return;
+                                }
+                                fullAnswer.append(token);
                                 try {
-                                    emitter.send(SseEmitter.event().name("message").data(token));
+                                    emitter.send(SseEmitter.event()
+                                            .name("message")
+                                            .data(objectMapper.writeValueAsString(Map.of("token", token))));
                                 } catch (IOException e) {
                                     throw new RuntimeException(e);
                                 }
                             });
                 }
 
+                saveMessage(session.getId(), "assistant", fullAnswer.toString(), toCitationsJson(citations));
+                touchSession(session);
+
                 emitter.send(SseEmitter.event().name("done").data("[DONE]"));
                 emitter.complete();
             } catch (Exception ex) {
-                log.error("SSE 流式问答异常", ex);
-                emitter.completeWithError(ex);
+                log.error("SSE 流式问答异常: {}", ex.getMessage(), ex);
+                try {
+                    emitter.send(SseEmitter.event()
+                            .name("error")
+                            .data(objectMapper.writeValueAsString(Map.of("message", "AI 响应中断: " + ex.getMessage()))));
+                    emitter.complete();
+                } catch (Exception ignored) {
+                    emitter.completeWithError(ex);
+                }
             }
         });
         return emitter;
     }
 
+    public OaDraftExtractVO extractOaDraft(String prompt, LoginUser user) {
+        if (properties.getAi().isMockEnabled()) {
+            return fallbackExtractOaDraft(prompt);
+        }
+
+        try {
+            String extractionPrompt = """
+                    你是企业 OA 审批表单抽取助手。请从下方员工自然语言描述中提取结构化审批草稿字段，严格输出 JSON：
+                    - bizType: 只能是 EXPENSE（差旅报销）/ LEAVE（请假）/ PURCHASE（采购）之一
+                    - title: 简洁审批标题（10-25字）
+                    - amount: 金额数字（请假填 0，差旅/采购提取具体金额）
+                    - city: 出差城市名称（非差旅可为 null）
+                    - days: 天数或晚数整数（默认 1）
+                    - leaveType: 请假类型 ANNUAL / SICK / PERSONAL / COMPENSATORY（非请假可为 null）
+                    - itemSpec: 采购物品名称与规格数量（非采购可为 null）
+                    - reason: 清晰完整的申请事由
+
+                    员工描述：%s
+                    """.formatted(prompt);
+
+            ChatClient chatClient = chatClientBuilderProvider.getObject().build();
+            OaDraftExtractVO vo = chatClient.prompt()
+                    .user(extractionPrompt)
+                    .call()
+                    .entity(OaDraftExtractVO.class);
+
+            if (vo != null && StringUtils.hasText(vo.getBizType())) {
+                return normalizeDraft(vo, prompt);
+            }
+        } catch (Exception ex) {
+            log.warn("调用大模型抽取 OA 草稿失败，自动降级为规则抽取: {}", ex.getMessage());
+        }
+        return fallbackExtractOaDraft(prompt);
+    }
+
+    private RagSession resolveOrCreateSession(RagChatRequest request, LoginUser user) {
+        if (request.getSessionId() != null) {
+            return requireOwnedSession(request.getSessionId(), user);
+        }
+        String q = request.getQuestion().trim();
+        String title = q.length() > 24 ? q.substring(0, 24) : q;
+        LocalDateTime now = LocalDateTime.now();
+        RagSession session = new RagSession();
+        session.setUserId(user.getUserId());
+        session.setTitle(title);
+        session.setCategoryId(request.getCategoryId());
+        session.setCreatedAt(now);
+        session.setUpdatedAt(now);
+        sessionMapper.insert(session);
+        return session;
+    }
+
+    private RagSession requireOwnedSession(Long sessionId, LoginUser user) {
+        RagSession session = sessionMapper.selectById(sessionId);
+        if (session == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "对话会话不存在");
+        }
+        if (!user.isAdmin() && !user.getUserId().equals(session.getUserId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问他人对话会话");
+        }
+        return session;
+    }
+
+    private List<Message> loadRecentHistory(Long sessionId) {
+        List<RagMessage> recent = messageMapper.selectList(new LambdaQueryWrapper<RagMessage>()
+                .eq(RagMessage::getSessionId, sessionId)
+                .orderByDesc(RagMessage::getId)
+                .last("LIMIT " + MEMORY_WINDOW));
+        Collections.reverse(recent);
+        List<Message> history = new ArrayList<>(recent.size());
+        for (RagMessage m : recent) {
+            if ("assistant".equalsIgnoreCase(m.getRole())) {
+                history.add(new AssistantMessage(m.getContent()));
+            } else {
+                history.add(new UserMessage(m.getContent()));
+            }
+        }
+        return history;
+    }
+
+    private void saveMessage(Long sessionId, String role, String content, String citationsJson) {
+        RagMessage msg = new RagMessage();
+        msg.setSessionId(sessionId);
+        msg.setRole(role);
+        msg.setContent(content);
+        msg.setCitationsJson(citationsJson);
+        msg.setCreatedAt(LocalDateTime.now());
+        messageMapper.insert(msg);
+    }
+
+    private void touchSession(RagSession session) {
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionMapper.updateById(session);
+    }
+
+    private String toCitationsJson(List<RagCitation> citations) {
+        if (citations == null || citations.isEmpty()) {
+            return "[]";
+        }
+        try {
+            return objectMapper.writeValueAsString(citations);
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private List<RagCitation> parseCitations(String json) {
+        if (!StringUtils.hasText(json)) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {
+            });
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
     private String buildUserPrompt(String question, List<RagCitation> citations) {
         if (citations.isEmpty()) {
-            return "【参考企业制度】\n（无匹配文档）\n\n【员工提问】\n" + question;
+            return "【参考企业制度】\n（当前权限范围内未检索到匹配制度切片）\n\n【员工提问】\n" + question;
         }
         String context = citations.stream()
-                .map(c -> String.format("《%s》：%s", c.getTitle(), c.getSnippet()))
+                .map(c -> String.format("《%s》（相关度 %.2f）：%s", c.getTitle(), c.getScore(), c.getSnippet()))
                 .collect(Collectors.joining("\n---\n"));
         return "【参考企业制度】\n" + context + "\n\n【员工提问】\n" + question;
     }
 
-    private List<RagCitation> mockRetrieve(String query, LoginUser user) {
-        List<KnowledgeDoc> accessibleDocs = knowledgeDocService.listAccessibleDocs(user);
-        List<RagCitation> result = new ArrayList<>();
-        String lowerQ = query.toLowerCase();
-
-        for (KnowledgeDoc doc : accessibleDocs) {
-            String preview = doc.getContentPreview() != null ? doc.getContentPreview() : "";
-            boolean matched = containsKeyword(lowerQ, doc.getTitle(), preview);
-            if (matched) {
-                result.add(RagCitation.builder()
-                        .docId(doc.getId())
-                        .title(doc.getTitle())
-                        .visibility(doc.getVisibility())
-                        .snippet(preview)
-                        .score(0.89)
-                        .build());
-            }
-        }
-        if (result.isEmpty() && !accessibleDocs.isEmpty()) {
-            KnowledgeDoc fallback = accessibleDocs.getFirst();
-            result.add(RagCitation.builder()
-                    .docId(fallback.getId())
-                    .title(fallback.getTitle())
-                    .visibility(fallback.getVisibility())
-                    .snippet(fallback.getContentPreview())
-                    .score(0.62)
-                    .build());
-        }
-        return result;
-    }
-
-    private boolean containsKeyword(String query, String title, String content) {
-        String combined = (title + " " + content).toLowerCase();
-        String[] sampleKeywords = {"差旅", "报销", "住宿", "青岛", "北京", "5000", "财务", "资金", "转账", "请假", "采购"};
-        for (String kw : sampleKeywords) {
-            if (query.contains(kw) && combined.contains(kw)) {
-                return true;
-            }
-        }
-        return combined.contains(query);
-    }
-
     private String buildMockAnswer(String question, List<RagCitation> citations, LoginUser user) {
         if (citations.isEmpty()) {
-            return String.format("【Mock 演示模式】当前登录用户（%s / 角色:%s）权限范围内未检索到与“%s”匹配的企业制度文档。",
+            return String.format("当前登录用户（%s / 角色:%s）权限范围内未检索到与“%s”匹配的企业制度，请联系综合管理部或确认文档权限。",
                     user.getNickname(), user.getRoleCode(), question);
         }
         String refs = citations.stream()
-                .map(c -> String.format("- 《%s》（可见范围：%s）：%s", c.getTitle(), c.getVisibility(), c.getSnippet()))
+                .map(c -> String.format("- 《%s》（%s / 相关度 %.2f）：%s",
+                        c.getTitle(), c.getVisibility(), c.getScore(), c.getSnippet()))
                 .collect(Collectors.joining("\n"));
         return """
                 【YoosooRAG 演示模式回答】
-                已按您的组织权限（部门ID=%d，角色=%s）执行 ACL 权限过滤并检索到以下企业制度依据：
+                已按您的权限（部门ID=%d，角色=%s）执行 ACL 过滤并命中以下制度条款：
 
                 %s
-
-                💡 提示：在 `.env` 中填入真实大模型 `AI_API_KEY` 并将 `AI_MOCK_ENABLED=false`，即可切换为真实 PgVector 向量检索 + 大模型深度总结。
                 """.formatted(user.getDeptId(), user.getRoleCode(), refs);
+    }
+
+    private OaDraftExtractVO normalizeDraft(OaDraftExtractVO vo, String prompt) {
+        String biz = vo.getBizType().trim().toUpperCase();
+        if (!List.of("EXPENSE", "LEAVE", "PURCHASE").contains(biz)) {
+            biz = "EXPENSE";
+        }
+        vo.setBizType(biz);
+        if (!StringUtils.hasText(vo.getTitle())) {
+            vo.setTitle(prompt.length() > 20 ? prompt.substring(0, 20) : prompt);
+        }
+        if (vo.getAmount() == null) {
+            vo.setAmount(BigDecimal.ZERO);
+        }
+        if (vo.getDays() == null || vo.getDays() < 1) {
+            vo.setDays(1);
+        }
+        if (!StringUtils.hasText(vo.getReason())) {
+            vo.setReason(prompt);
+        }
+        return vo;
+    }
+
+    private OaDraftExtractVO fallbackExtractOaDraft(String prompt) {
+        String text = prompt.trim();
+        BigDecimal amount = extractAmount(text);
+        int days = extractDays(text);
+
+        if (containsAny(text, "请假", "年假", "病假", "事假", "调休", "休假")) {
+            String leaveType = "PERSONAL";
+            String leaveLabel = "事假";
+            if (text.contains("年假")) {
+                leaveType = "ANNUAL";
+                leaveLabel = "年假";
+            } else if (text.contains("病假")) {
+                leaveType = "SICK";
+                leaveLabel = "病假";
+            } else if (text.contains("调休")) {
+                leaveType = "COMPENSATORY";
+                leaveLabel = "调休";
+            }
+            return OaDraftExtractVO.builder()
+                    .bizType("LEAVE")
+                    .title(leaveLabel + "申请（" + days + "天）")
+                    .amount(BigDecimal.ZERO)
+                    .days(days)
+                    .leaveType(leaveType)
+                    .reason(text)
+                    .build();
+        }
+
+        if (containsAny(text, "采购", "购买", "买", "显示器", "电脑", "设备", "耗材", "办公用品")) {
+            String spec = extractItemSpec(text);
+            return OaDraftExtractVO.builder()
+                    .bizType("PURCHASE")
+                    .title("设备物资采购申请" + (StringUtils.hasText(spec) ? " - " + spec : ""))
+                    .amount(amount)
+                    .days(1)
+                    .itemSpec(StringUtils.hasText(spec) ? spec : text)
+                    .reason(text)
+                    .build();
+        }
+
+        String city = extractCity(text);
+        String title = (city != null ? city + "出差" : "差旅") + "费用报销申请";
+        return OaDraftExtractVO.builder()
+                .bizType("EXPENSE")
+                .title(title)
+                .amount(amount)
+                .city(city)
+                .days(days)
+                .reason(text)
+                .build();
+    }
+
+    private boolean containsAny(String text, String... keywords) {
+        for (String kw : keywords) {
+            if (text.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private BigDecimal extractAmount(String text) {
+        Matcher wanMatcher = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*万").matcher(text);
+        if (wanMatcher.find()) {
+            return new BigDecimal(wanMatcher.group(1)).multiply(new BigDecimal("10000"));
+        }
+        Matcher yuanMatcher = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(?:元|块|rmb|RMB)").matcher(text);
+        if (yuanMatcher.find()) {
+            return new BigDecimal(yuanMatcher.group(1));
+        }
+        Matcher budgetMatcher = Pattern.compile("(?:预算|报销|费用|金额)[^0-9]{0,4}(\\d+(?:\\.\\d+)?)").matcher(text);
+        if (budgetMatcher.find()) {
+            return new BigDecimal(budgetMatcher.group(1));
+        }
+        return BigDecimal.ZERO;
+    }
+
+    private int extractDays(String text) {
+        Matcher numMatcher = Pattern.compile("(\\d+)\\s*(?:天|晚|日)").matcher(text);
+        if (numMatcher.find()) {
+            return Math.max(1, Integer.parseInt(numMatcher.group(1)));
+        }
+        Matcher cnMatcher = Pattern.compile("([一两二三四五六七八九十])\\s*(?:天|晚|日)").matcher(text);
+        if (cnMatcher.find()) {
+            return switch (cnMatcher.group(1)) {
+                case "两", "二" -> 2;
+                case "三" -> 3;
+                case "四" -> 4;
+                case "五" -> 5;
+                case "六" -> 6;
+                case "七" -> 7;
+                case "八" -> 8;
+                case "九" -> 9;
+                case "十" -> 10;
+                default -> 1;
+            };
+        }
+        if (text.contains("明天") && text.contains("后天")) {
+            return 2;
+        }
+        return 1;
+    }
+
+    private String extractCity(String text) {
+        for (String city : KNOWN_CITIES) {
+            if (text.contains(city)) {
+                return city;
+            }
+        }
+        return null;
+    }
+
+    private String extractItemSpec(String text) {
+        Matcher m = Pattern.compile("(?:采购|购买|买)([^，。,；;预算]{2,30})").matcher(text);
+        if (m.find()) {
+            return m.group(1).trim();
+        }
+        return null;
     }
 }

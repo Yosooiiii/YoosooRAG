@@ -13,6 +13,7 @@ import java.util.List;
 @AllArgsConstructor
 public class RagChatResponse {
 
+    private Long sessionId;
     private String answer;
     private List<RagCitation> citations;
     private boolean mockMode;

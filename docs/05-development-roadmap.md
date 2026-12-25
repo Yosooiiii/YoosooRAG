@@ -1,38 +1,103 @@
-# 05 - 脚手架二次开发规范与进阶迭代路线图
+# 05 - 二次开发扩展指南与 V3 演进路线图
 
-你现在手里已经拥有了一套干净、可编译、可直接上 GitHub 的企业级脚手架骨架。后续开发新功能，请遵循以下规范与路线图逐步迭代，让项目含金量持续飙升。
-
----
-
-## 一、如何基于本脚手架新增一个业务模块？（例如：请假 / 采购 / 合同审查）
-
-只需要按固定的 4 步“套模板”：
-
-1. **建表**：在 `sql/init.sql` 新增业务表（推荐表名带模块前缀，如 `oa_contract_review`）。
-2. **建包**：在 `backend/src/main/java/com/yosoo/rag/module/` 下新建模块目录，固定 4 个子包：
-   * `entity/`：MyBatis-Plus 实体类
-   * `mapper/`：继承 `BaseMapper<T>`（启动类已自动 `@MapperScan("com.yosoo.rag.module.**.mapper")`）
-   * `dto/`：请求与响应对象（用 `@NotBlank` / `@NotNull` 做参数校验）
-   * `service/` & `controller/`：业务编排与 REST 接口（返回 `Result<T>`，加 `@Tag` / `@Operation` 自动生成 Swagger 文档）
-3. **挂流程（如需审批）**：在 `backend/src/main/resources/processes/` 新增 `.bpmn20.xml`，Flowable 启动时自动部署。
-4. **加前端页面**：在 `frontend/src/views/` 新增页面并在 `router/index.ts` 与 `MainLayout.vue` 菜单中注册。
+YoosooRAG V2 不仅是一套完整的企业级 RAG + AI-OA 演示系统，更是一套高内聚、低耦合的 **Spring Boot 3 + Vue 3 (TDesign) 标准化企业脚手架**。本文档分为两部分：
+1. **手把手扩展教程**：如何按统一规范新增第 4 条 Flowable 审批流，以及如何新增独立业务管理模块。
+2. **版本演进路线图**：汇总 V2 已落地能力，并规划面向高并发多租户场景的 V3 演进方向。
 
 ---
 
-## 二、高含金量进阶迭代路线图（每完成一项都是简历大亮点）
+## 一、二次开发规范：5 步新增一条 AI 审批流（示例：合同法务审查流）
 
-### Phase 1：基础跑通与真实大模型接入（第 1 周）
-- [ ] 配置真实 API Key（如 DeepSeek / 通义千问 / 硅基流动 / 本地 Ollama），关闭 `AI_MOCK_ENABLED` 跑通真实 `pgvector` 检索。
-- [ ] 在前端 `RagChatView.vue` 切换调用 `/api/rag/chat/stream`（`fetch` + `ReadableStream`）实现真正的打字机流式渲染。
-- [ ] 完善知识库删除时同步删除 `kb_vector_store` 对应切片（避免出现“幽灵向量”）。
+假设企业需要新增一条 **「合同法务审查流程 (`CONTRACT`)」**——金额超过 50,000 元或 AI 识别到违约金/知识产权风险时，经理审批后强制追加法务/管理员复核。只需按以下 5 步套用模板：
 
-### Phase 2：企业级 RAG 检索精度升级（第 2~3 周，面试高分项）
-- [ ] **混合检索（Hybrid Search）**：利用 PostgreSQL 自带的 `tsvector` 全文检索（BM25）+ `pgvector` 语义检索做双路召回，用 **RRF（倒数排名融合）** 合并结果，解决制度编号/专有名词搜不准的问题。
-- [ ] **Rerank 重排**：接入 BGE-Reranker 或硅基流动 Rerank API，将 Top-20 粗排结果精排为 Top-4。
-- [ ] **多轮对话记忆**：使用 Redis 存储 `sessionId -> 最近 6 轮对话历史`，并在检索前增加 **Query Rewrite（查询改写）**。
+### Step 1：扩展数据库字段（如需专属业务字段）
+在 `sql/init.sql` 与 `schema-h2.sql` 的 `oa_approval_order` 表（或新建独立扩展表 `oa_contract_detail`）补充合同字段（如 `counterparty` 对方单位、`contract_no` 合同编号），并同步到 `OaApprovalOrder` 实体类与 `SubmitApprovalRequest` DTO。
 
-### Phase 3：AI-OA 深度智能化与工程化加固（第 4 周）
-- [ ] **Tool Calling 对话发起流程**：注册 Spring AI `@Tool` 方法，让员工在聊天框输入“帮我提交一张明天去北京出差 2 晚预计 1100 元的报销单”，AI 自动解析参数并触发审批流。
-- [ ] **异步文档解析队列**：接入 RabbitMQ / Spring `@Async`，解决大 PDF 上传时 HTTP 请求阻塞问题，支持前端轮询进度。
-- [ ] **对象存储 MinIO**：将上传的原始 PDF/Word 存入 MinIO，在引用溯源卡片中支持点击直接预览原文件。
-- [ ] **审批历史与流程图高亮**：封装 Flowable `HistoryService`，在前端展示每个节点的审批人、审批意见、耗时与流程图高亮。
+### Step 2：编写 BPMN 2.0 流程文件
+在 `backend/src/main/resources/processes/` 新建 `contract-approval.bpmn20.xml`：
+```xml
+<process id="contractApprovalProcess" name="企业合同法务审查流（含AI条款预审）" isExecutable="true">
+    <startEvent id="startEvent" name="提交合同审查"/>
+    <sequenceFlow id="f1" sourceRef="startEvent" targetRef="aiComplianceAuditTask"/>
+
+    <!-- 直接复用已有的 AI 预审 Delegate，零额外样板代码 -->
+    <serviceTask id="aiComplianceAuditTask"
+                 name="AI 合同条款风险预审"
+                 flowable:delegateExpression="${aiComplianceAuditDelegate}"/>
+    <sequenceFlow id="f2" sourceRef="aiComplianceAuditTask" targetRef="deptManagerApproveTask"/>
+
+    <userTask id="deptManagerApproveTask" name="部门经理审批" flowable:candidateGroups="MANAGER,ADMIN"/>
+    <sequenceFlow id="f3" sourceRef="deptManagerApproveTask" targetRef="managerGw"/>
+
+    <exclusiveGateway id="managerGw"/>
+    <sequenceFlow id="f4" sourceRef="managerGw" targetRef="endRejected">
+        <conditionExpression xsi:type="tFormalExpression">${!approved}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="f5" sourceRef="managerGw" targetRef="legalApproveTask">
+        <conditionExpression xsi:type="tFormalExpression">${approved &amp;&amp; (amount > 50000 || aiRiskLevel == 'HIGH')}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="f6" sourceRef="managerGw" targetRef="endApproved">
+        <conditionExpression xsi:type="tFormalExpression">${approved &amp;&amp; amount &lt;= 50000 &amp;&amp; aiRiskLevel != 'HIGH'}</conditionExpression>
+    </sequenceFlow>
+
+    <userTask id="legalApproveTask" name="法务总监复核" flowable:candidateGroups="ADMIN"/>
+    <!-- 后续网关与结束节点同 leave-approval.bpmn20.xml -->
+</process>
+```
+> Flowable 会在应用启动时自动检测并部署新 BPMN 文件，无需手写部署代码。
+
+### Step 3：注册流程 Key 与 AI 审计策略
+1. 在 `OaApprovalService` 的 `resolveProcessKey(String bizType)` 中增加映射：
+   ```java
+   case "CONTRACT" -> "contractApprovalProcess";
+   ```
+2. 在 `AiComplianceAuditService` 中补充 `CONTRACT` 类型的检索关键词（如“合同 违约金 知识产权 付款条款”）与规则兜底分支，并在知识库上传《企业合同审查规范.md》。
+
+### Step 4：接入审计日志与对话式草稿提取
+* 流程提交、办理、撤回自动复用 `AuditLogService.record(user, "OA", ...)` 留痕。
+* 在 `RagChatService` 的草稿提取 Prompt 中补充 `CONTRACT` 枚举说明，员工即可直接在 Copilot 里说“帮我发起一份 8 万元的软件外包合同审查”。
+
+### Step 5：前端扩展表单选项卡
+在 `frontend/src/views/ApprovalView.vue` 的 TDesign `<t-tabs>` / `<t-radio-group>` 中增加「合同审查 (`CONTRACT`)」表单项与状态标签即可完成闭环。
+
+---
+
+## 二、如何新增一个全新的后台业务模块？（例如：资产管理 / 公告中心）
+
+严格遵循脚手架的**“模块自治四层结构”**：
+
+```text
+backend/src/main/java/com/yosoo/rag/module/<your_module>/
+├── entity/       # MyBatis-Plus 实体，标注 @TableName("biz_xxx")
+├── mapper/       # 继承 BaseMapper<T>（启动类 @MapperScan("com.yosoo.rag.module.**.mapper") 自动扫描）
+├── dto/          # Request（带 Jakarta Validation 注解）与 VO 响应对象
+├── service/      # 事务编排 + 业务校验（抛 BusinessException）+ AuditLogService 记录
+└── controller/   # REST 接口，统一返回 Result<T>，加 @Tag/@Operation 生成 OpenAPI 文档
+```
+
+**前后端联调强制约定**：
+1. 控制器中严禁直接相信前端传入的 `userId`/`deptId`，一律通过 `SecurityContextHelper.getCurrentUser()` 获取当前登录主体。
+2. 管理员专属接口必须加 `@PreAuthorize("hasRole('ADMIN')")` 或在 Service 显式校验 `user.isAdmin()`。
+3. 前端页面位于 `frontend/src/views/`，在 `frontend/src/router/index.ts` 注册路由（通过 `meta.roles` 控制菜单可见性），统一使用 `tdesign-vue-next` 组件与 `src/styles/tokens.css` 语义化色板。
+
+---
+
+## 三、版本演进路线图（V2 已达成 -> V3 规划）
+
+### ✅ V2 已全面落地的企业级特性
+- [x] **6 大核心工作台模块**：数据总览、知识库与 Chunk Studio、多轮 SSE 智能问答 Copilot、多流程 AI-OA 审批中心、系统与组织管理、安全审计日志与个人中心。
+- [x] **高精度混合检索引擎**：句子感知 `TextChunker` + 显式 `kb_chunk` CRUD / Re-index + `AclFilterBuilder` 物理隔离 + Okapi BM25（中文 Bigram）& 可选 PgVector RRF 融合（原生适配 DeepSeek Chat API）。
+- [x] **SSE JSON Token 流式帧协议 + 对话式 OA 草稿提取**：无损还原 Markdown 排版，自然语言一键带入审批单。
+- [x] **3 条 Flowable 7 BPMN 审批流**：差旅报销、员工请假、设备采购全接入 `AiComplianceAuditDelegate`、`HistoryService` 时间线、撤回与转办。
+- [x] **运行时动态配置中心 (`sys_config`)**：热更新 RAG Top-K、切片参数、AI System Prompt 与差旅风控阈值。
+- [x] **双轨生产部署套件**：2C2G 阿里云 ECS 精调 Docker 套件 + Vercel/Neon/Hugging Face Spaces 零成本云端方案。
+
+### 🚀 V3 面向大规模生产的进阶路线图
+
+| 演进方向 | 核心技术方案 | 解决的企业级痛点 |
+| :--- | :--- | :--- |
+| **1. 异步文档解析队列** | Spring `@Async` + RabbitMQ / Redis Stream，配合前端轮询或 WebSocket 进度推送 | 避免上传 50MB 扫描版大 PDF 时阻塞 HTTP 工作线程 |
+| **2. Cross-Encoder Rerank 精排** | 检索粗排 Top-20 后调用 BGE-Reranker-v2-m3（硅基流动 / 本地 ONNX）精排至 Top-4 | 显著提升复杂多条款跨段制度问答的 Top-1 命中率 |
+| **3. 原始文件对象存储与高亮溯源** | 接入 MinIO / 阿里云 OSS 存储原始 PDF，引用卡片点击直达原文档对应页码预览 | 让财务与法务人员一键核对红头文件原文印章 |
+| **4. 多租户 SaaS 与外部协同集成** | MyBatis-Plus `TenantLineInnerInterceptor` 多租户隔离 + 钉钉/企业微信待办卡片推送 + OAuth2/OIDC 单点登录 | 支持集团子公司隔离部署与移动端审批消息秒达 |
+| **5. 可观测性与 RAG 评测体系** | Micrometer + Prometheus + Grafana 监控 JVM/Token 消耗；引入 RAGAS 自动化评测集（Faithfulness / Context Recall） | 量化每次调整切片或 Prompt 后的准确率收益，防止回归退化 |

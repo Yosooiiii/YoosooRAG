@@ -1,13 +1,11 @@
 <template>
-  <router-view />
+  <t-config-provider :global-config="globalConfig">
+    <router-view />
+  </t-config-provider>
 </template>
 
-<style>
-html, body, #app {
-  margin: 0;
-  padding: 0;
-  height: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  background-color: #f5f7fa;
-}
-</style>
+<script setup lang="ts">
+import zhConfig from 'tdesign-vue-next/es/locale/zh_CN'
+
+const globalConfig = zhConfig
+</script>

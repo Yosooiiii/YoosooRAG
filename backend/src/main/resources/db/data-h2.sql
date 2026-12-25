@@ -1,0 +1,55 @@
+INSERT INTO sys_dept (id, parent_id, dept_name, dept_code, leader_name, sort_order) VALUES
+    (1, 0, '潍坊总部综合管理部', 'HQ_ADMIN', '陈总监', 1),
+    (2, 1, '智能制造研发中心', 'RD_CENTER', '张经理', 2),
+    (3, 1, '计划财务部', 'FINANCE', '李会计', 3),
+    (4, 1, '供应链与采购部', 'PROCUREMENT', '周主管', 4);
+ALTER TABLE sys_dept ALTER COLUMN id RESTART WITH 10;
+
+INSERT INTO sys_user (id, username, password_hash, nickname, email, phone, dept_id, role_code) VALUES
+    (1, 'admin',    '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '系统管理员', 'admin@yosoo.cn', '13800000001', 1, 'ADMIN'),
+    (2, 'manager',  '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '张经理', 'manager@yosoo.cn', '13800000002', 2, 'MANAGER'),
+    (3, 'finance',  '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '李会计', 'finance@yosoo.cn', '13800000003', 3, 'FINANCE'),
+    (4, 'employee', '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '王工', 'wang@yosoo.cn', '13800000004', 2, 'EMPLOYEE');
+ALTER TABLE sys_user ALTER COLUMN id RESTART WITH 10;
+
+INSERT INTO kb_category (id, name, code, description, sort_order) VALUES
+    (1, '差旅与财务制度', 'FINANCE_POLICY', '差旅住宿、费用报销、预算与资金审批规范', 1),
+    (2, '人事与考勤规范', 'HR_POLICY', '年假、病假、调休、加班及出勤管理办法', 2),
+    (3, '采购与供应链规范', 'PROCUREMENT_POLICY', '办公设备、研发耗材、比价与供应商准入制度', 3),
+    (4, '部门核心机密', 'CONFIDENTIAL', '限指定部门与管理员访问的内部风控文件', 4);
+ALTER TABLE kb_category ALTER COLUMN id RESTART WITH 10;
+
+INSERT INTO sys_config (config_key, config_value, config_group, description, updated_by) VALUES
+    ('rag.top_k', '4', 'RAG', '单次检索召回的最大切片数量', 'admin'),
+    ('rag.chunk_size', '500', 'RAG', '文档默认切片字符大小', 'admin'),
+    ('rag.chunk_overlap', '80', 'RAG', '相邻切片重叠字符长度', 'admin'),
+    ('ai.temperature', '0.2', 'AI', '大模型生成温度，越低越严谨', 'admin'),
+    ('ai.system_prompt', '你是 YoosooRAG 企业制度与流程助手。严格依据参考资料回答，禁止编造公司未规定的条款，回答末尾注明引用制度标题。', 'AI', '企业问答系统提示词', 'admin'),
+    ('policy.tier1_hotel_limit', '600', 'POLICY', '一线城市住宿标准上限（元/晚）', 'admin'),
+    ('policy.tier2_hotel_limit', '500', 'POLICY', '青岛/济南/新一线城市住宿上限（元/晚）', 'admin'),
+    ('policy.tier3_hotel_limit', '350', 'POLICY', '其他地级市住宿标准上限（元/晚）', 'admin'),
+    ('policy.large_amount_threshold', '5000', 'POLICY', '单笔报销触发财务复核的大额阈值（元）', 'admin');
+
+INSERT INTO kb_document (id, category_id, title, file_name, file_type, file_size, dept_id, visibility, security_lvl, chunk_count, status, content_preview, full_content, uploader_id) VALUES
+    (1, 1, '2026年员工差旅费报销管理制度', '2026-travel-expense-policy.md', 'md', 1024, 3, 'PUBLIC', 'INTERNAL', 2, 'READY',
+     '第4.1条 住宿费标准：一线城市600元/晚，青岛/济南等500元/晚，其他地级市350元/晚。第4.2条 单笔报销超5000元或住宿超标须财务复核。',
+     '第4.1条 住宿费标准：普通员工出差一线城市（北京、上海、深圳、广州）住宿费上限为 600 元/晚；省内重点及新一线城市（青岛、济南、杭州、南京）住宿费上限为 500 元/晚；其他地级市上限为 350 元/晚。第4.2条 超标与大额审批：单笔报销超过 5000 元须经财务部复核；住宿超标须附书面情况说明并由财务复核确认。', 1),
+    (2, 2, '2026年员工考勤与休假管理办法', '2026-hr-leave-policy.md', 'md', 960, 1, 'PUBLIC', 'INTERNAL', 2, 'READY',
+     '第3.1条 年假与事假：连续请假3天以内由部门经理审批；超过3天须追加综合管理部/总监审批。第3.2条 病假超过2天须附二级以上医院诊断证明。',
+     '第3.1条 请假分级审批：员工申请年假、事假或调休，单次 3 天及以内由直属部门经理审批即可生效；单次超过 3 天须在经理审批后追加综合管理部总监复核。第3.2条 病假证明：连续病假超过 2 天必须提供二级及以上医院出具的诊断证明与休假建议书。', 1),
+    (3, 3, '研发与办公设备采购管理规范', '2026-procurement-policy.md', 'md', 880, 4, 'PUBLIC', 'INTERNAL', 1, 'READY',
+     '第2.1条 办公与研发设备采购预算超过 3000 元须提供至少两家供应商比价单，并经部门经理及财务部双审批。',
+     '第2.1条 采购比价与审批：单次办公或研发设备采购金额在 3000 元以内需说明用途并由部门经理与财务复核；超过 3000 元须在事由中列明至少两家供应商比价说明，单笔超 10000 元须走正式招采合同评审。', 1),
+    (4, 4, '财务部核心资金调度与风控保密细则', 'finance-confidential-rules.md', 'md', 640, 3, 'DEPT', 'CONFIDENTIAL', 1, 'READY',
+     '财务部内部密级文档：大额对公转账超过 50 万元需执行 U-Key 双人复核与资金总监授权，仅计划财务部与管理员可见。',
+     '财务部内部密级文档：大额对公转账超过 50 万元必须执行财务 U-Key 双人复核、银企直连二次校验与资金总监书面授权，本细则仅限计划财务部与系统管理员查阅，严禁对外部门扩散。', 3);
+ALTER TABLE kb_document ALTER COLUMN id RESTART WITH 10;
+
+INSERT INTO kb_chunk (id, doc_id, category_id, dept_id, visibility, chunk_index, content, char_count) VALUES
+    (1, 1, 1, 3, 'PUBLIC', 0, '第4.1条 住宿费标准：普通员工出差一线城市（北京、上海、深圳、广州）住宿费上限为 600 元/晚；省内重点及新一线城市（青岛、济南、杭州、南京）住宿费上限为 500 元/晚；其他地级市上限为 350 元/晚。', 98),
+    (2, 1, 1, 3, 'PUBLIC', 1, '第4.2条 超标与大额审批：单笔报销超过 5000 元须经财务部复核；住宿超标须附书面情况说明并由财务复核确认。', 55),
+    (3, 2, 2, 1, 'PUBLIC', 0, '第3.1条 请假分级审批：员工申请年假、事假或调休，单次 3 天及以内由直属部门经理审批即可生效；单次超过 3 天须在经理审批后追加综合管理部总监复核。', 76),
+    (4, 2, 2, 1, 'PUBLIC', 1, '第3.2条 病假证明：连续病假超过 2 天必须提供二级及以上医院出具的诊断证明与休假建议书。', 44),
+    (5, 3, 3, 4, 'PUBLIC', 0, '第2.1条 采购比价与审批：单次办公或研发设备采购金额在 3000 元以内需说明用途并由部门经理与财务复核；超过 3000 元须在事由中列明至少两家供应商比价说明，单笔超 10000 元须走正式招采合同评审。', 97),
+    (6, 4, 4, 3, 'DEPT',   0, '财务部内部密级文档：大额对公转账超过 50 万元必须执行财务 U-Key 双人复核、银企直连二次校验与资金总监书面授权，本细则仅限计划财务部与系统管理员查阅，严禁对外部门扩散。', 87);
+ALTER TABLE kb_chunk ALTER COLUMN id RESTART WITH 10;

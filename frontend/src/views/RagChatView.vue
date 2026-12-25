@@ -1,73 +1,1064 @@
 <template>
-  <el-card>
-    <template #header>
-      <b>企业制度智能问答（ACL 权限过滤 + 原文引用溯源）</b>
-    </template>
+  <div class="chat-shell">
+    <aside class="ys-surface session-rail">
+      <div class="rail-top">
+        <t-button theme="primary" block @click="startNewSession">
+          <template #icon><AddIcon /></template>
+          新建制度对话
+        </t-button>
 
-    <div style="display: flex; gap: 10px; margin-bottom: 16px">
-      <el-input
-        v-model="question"
-        placeholder="试试提问：出差青岛住宿费标准是多少？或：大额对公转账怎么复核？"
-        @keyup.enter="handleAsk"
-      />
-      <el-button type="primary" :loading="loading" @click="handleAsk">提问</el-button>
-    </div>
-
-    <div style="margin-bottom: 16px; display: flex; gap: 8px; flex-wrap: wrap">
-      <el-tag style="cursor: pointer" @click="question = '出差青岛住宿费标准是多少？超过5000元怎么办？'">
-        示例 1：青岛出差住宿标准
-      </el-tag>
-      <el-tag type="warning" style="cursor: pointer" @click="question = '财务部大额对公转账 U-Key 复核规定是什么？'">
-        示例 2：测试跨部门保密制度隔离（换员工/财务账号对比）
-      </el-tag>
-    </div>
-
-    <el-card v-if="answer" shadow="never" style="background: #f8fafc; margin-bottom: 16px">
-      <template #header><b>AI 回答</b></template>
-      <div style="white-space: pre-wrap; line-height: 1.7">{{ answer }}</div>
-    </el-card>
-
-    <div v-if="citations.length > 0">
-      <div style="font-weight: 600; margin-bottom: 8px">引用制度溯源 ({{ citations.length }})</div>
-      <el-card v-for="(c, idx) in citations" :key="idx" shadow="never" style="margin-bottom: 8px">
-        <div style="display: flex; justify-content: space-between; margin-bottom: 6px">
-          <b>《{{ c.title }}》</b>
-          <el-tag size="small">{{ c.visibility }} · 匹配度 {{ (c.score * 100).toFixed(0) }}%</el-tag>
+        <div class="scope-box">
+          <label class="scope-label">检索范围</label>
+          <t-select
+            v-model="selectedCategoryId"
+            size="small"
+            clearable
+            placeholder="全部授权分类"
+          >
+            <t-option v-for="c in categories" :key="c.id" :value="c.id" :label="c.name" />
+          </t-select>
         </div>
-        <div style="font-size: 13px; color: #475569">{{ c.snippet }}</div>
-      </el-card>
-    </div>
-  </el-card>
+      </div>
+
+      <div class="session-list">
+        <t-skeleton v-if="loadingSessions" animation="flashed" :row-col="[{ height: '36px' }, { height: '36px' }, { height: '36px' }]" />
+        <template v-else-if="sessions.length > 0">
+          <div
+            v-for="s in sessions"
+            :key="s.id"
+            class="session-row"
+            :class="{ active: activeSessionId === s.id }"
+            @click="selectSession(s)"
+          >
+            <template v-if="renamingId === s.id">
+              <t-input
+                v-model="renameTitle"
+                size="small"
+                autofocus
+                @enter="commitRename(s)"
+                @blur="commitRename(s)"
+                @click.stop
+              />
+            </template>
+            <template v-else>
+              <ChatMessageIcon size="15px" class="session-icon" />
+              <span class="session-title">{{ s.title }}</span>
+              <div class="session-ops" @click.stop>
+                <t-button size="small" variant="text" shape="square" @click="beginRename(s)">
+                  <template #icon><EditIcon size="13px" /></template>
+                </t-button>
+                <t-popconfirm content="确认删除该对话及其历史消息？" @confirm="removeSession(s.id)">
+                  <t-button size="small" variant="text" theme="danger" shape="square">
+                    <template #icon><DeleteIcon size="13px" /></template>
+                  </t-button>
+                </t-popconfirm>
+              </div>
+            </template>
+          </div>
+        </template>
+        <div v-else class="rail-empty">
+          暂无历史对话，提问后将自动创建并保留多轮上下文。
+        </div>
+      </div>
+    </aside>
+
+    <section class="ys-surface chat-main">
+      <header class="chat-head">
+        <div class="chat-head-left">
+          <h2 class="chat-head-title">{{ activeSessionTitle }}</h2>
+          <t-tag v-if="selectedCategoryId" size="small" variant="light" theme="primary">
+            限定：{{ categoryName(selectedCategoryId) }}
+          </t-tag>
+          <t-tag v-else size="small" variant="light">ACL 全授权制度库</t-tag>
+        </div>
+        <span class="chat-acl-note">
+          当前权限：{{ authStore.user?.deptName }} · {{ roleLabel(authStore.user?.roleCode) }}
+        </span>
+      </header>
+
+      <div ref="msgScrollRef" class="chat-messages">
+        <t-skeleton v-if="loadingMessages" animation="flashed" :row-col="[{ height: '64px' }, { height: '96px' }]" />
+
+        <div v-else-if="messages.length === 0" class="chat-welcome">
+          <div class="ys-empty-icon"><ChatMessageIcon size="20px" /></div>
+          <h3 class="welcome-title">开始企业制度问答或对话发起审批</h3>
+          <p class="welcome-desc">
+            每次回答均严格按您的部门与角色权限检索制度原文，可点击引用角标核验依据，或直接将需求识别为结构化 OA 审批单。
+          </p>
+          <div class="prompt-chips">
+            <button
+              v-for="q in starterPrompts"
+              :key="q"
+              type="button"
+              class="prompt-chip"
+              @click="usePrompt(q)"
+            >
+              {{ q }}
+            </button>
+          </div>
+        </div>
+
+        <div v-else class="msg-stack">
+          <article
+            v-for="(msg, idx) in messages"
+            :key="msg.id ?? idx"
+            class="msg-row"
+            :class="msg.role"
+          >
+            <div class="msg-bubble">
+              <div v-if="msg.role === 'user'" class="user-text">{{ msg.content }}</div>
+              <template v-else>
+                <div class="md-prose" v-html="renderMarkdown(msg.content || (msg.streaming ? '正在检索授权制度并生成回答...' : ''))" />
+
+                <div v-if="msg.citations && msg.citations.length > 0" class="citation-row">
+                  <button
+                    v-for="(cit, cIdx) in msg.citations"
+                    :key="`${cit.docId}-${cIdx}`"
+                    type="button"
+                    class="citation-pill"
+                    @click="openCitation(cit)"
+                  >
+                    <BookOpenIcon size="13px" />
+                    <span class="cit-title">{{ cit.title }}</span>
+                    <span class="cit-score tabular-nums">{{ Math.round((cit.score || 0) * 100) }}%</span>
+                  </button>
+                </div>
+
+                <div v-if="!msg.streaming" class="msg-tools">
+                  <t-button size="small" variant="text" @click="copyText(msg.content)">
+                    <template #icon><CopyIcon size="14px" /></template>
+                    复制
+                  </t-button>
+                  <t-button size="small" variant="text" theme="primary" @click="extractDraftFromText(msg.content)">
+                    <template #icon><FilePasteIcon size="14px" /></template>
+                    按此生成审批单
+                  </t-button>
+                </div>
+              </template>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <div v-if="draftVisible" class="draft-panel">
+        <div class="draft-head">
+          <div class="draft-head-left">
+            <TaskCheckedIcon size="16px" class="draft-icon" />
+            <strong>AI 识别审批草稿</strong>
+            <span class="draft-sub">核对无误后可直接发起 Flowable 审批并触发 AI 合规预审</span>
+          </div>
+          <t-button size="small" variant="text" @click="draftVisible = false">收起</t-button>
+        </div>
+
+        <div class="draft-grid">
+          <t-select v-model="draftForm.bizType" size="small" label="类型：">
+            <t-option value="EXPENSE" label="差旅报销" />
+            <t-option value="LEAVE" label="考勤请假" />
+            <t-option value="PURCHASE" label="物资采购" />
+          </t-select>
+          <t-input v-model="draftForm.title" size="small" placeholder="审批标题" />
+          <t-input-number
+            v-if="draftForm.bizType !== 'LEAVE'"
+            v-model="draftForm.amount"
+            size="small"
+            :min="0"
+            :decimal-places="2"
+            placeholder="金额（元）"
+            style="width: 100%"
+          />
+          <t-select v-else v-model="draftForm.leaveType" size="small" placeholder="请假类型">
+            <t-option value="ANNUAL" label="年假" />
+            <t-option value="SICK" label="病假" />
+            <t-option value="PERSONAL" label="事假" />
+            <t-option value="COMPENSATORY" label="调休" />
+          </t-select>
+
+          <t-input
+            v-if="draftForm.bizType === 'EXPENSE'"
+            v-model="draftForm.city"
+            size="small"
+            placeholder="出差城市（如 上海）"
+          />
+          <t-input
+            v-else-if="draftForm.bizType === 'PURCHASE'"
+            v-model="draftForm.itemSpec"
+            size="small"
+            placeholder="采购规格数量"
+          />
+          <t-input-number
+            v-if="draftForm.bizType !== 'PURCHASE'"
+            v-model="draftForm.days"
+            size="small"
+            :min="1"
+            suffix="天"
+            style="width: 100%"
+          />
+        </div>
+
+        <div class="draft-bottom">
+          <t-input v-model="draftForm.reason" size="small" placeholder="申请事由说明" class="draft-reason" />
+          <t-button size="small" theme="primary" :loading="submittingDraft" @click="submitDraftOrder">
+            确认发起审批
+          </t-button>
+        </div>
+      </div>
+
+      <div class="composer">
+        <t-textarea
+          v-model="question"
+          placeholder="输入制度问题（如：一线城市住宿标准是多少？），或输入报销/请假描述后点击「AI 识别为审批单」..."
+          :autosize="{ minRows: 2, maxRows: 5 }"
+          @keydown="onKeydown"
+        />
+        <div class="composer-bar">
+          <t-button
+            size="small"
+            variant="outline"
+            :loading="extractingDraft"
+            :disabled="!question.trim() || streaming"
+            @click="extractDraftFromText(question)"
+          >
+            <template #icon><FilePasteIcon /></template>
+            AI 识别为审批单
+          </t-button>
+
+          <div class="composer-right">
+            <span class="composer-hint">Enter 发送 · Shift+Enter 换行</span>
+            <t-button v-if="streaming" size="small" theme="danger" variant="outline" @click="stopStream">
+              <template #icon><StopCircleIcon /></template>
+              停止生成
+            </t-button>
+            <t-button v-else size="small" theme="primary" :disabled="!question.trim()" @click="sendStream">
+              <template #icon><SendIcon /></template>
+              发送提问
+            </t-button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <t-drawer
+      v-model:visible="citationDrawerVisible"
+      header="引用依据原文"
+      size="460px"
+      :footer="false"
+    >
+      <div v-if="activeCitation" class="evidence-body">
+        <div class="evidence-head">
+          <h3>{{ activeCitation.title }}</h3>
+          <div class="evidence-tags">
+            <t-tag size="small" variant="light" theme="primary">{{ visibilityLabel(activeCitation.visibility) }}</t-tag>
+            <t-tag size="small" variant="light" theme="warning" class="tabular-nums">
+              相似度 {{ Math.round((activeCitation.score || 0) * 100) }}%
+            </t-tag>
+            <t-tag v-if="activeCitation.chunkId" size="small" variant="outline" class="mono">
+              Chunk #{{ activeCitation.chunkId }}
+            </t-tag>
+          </div>
+        </div>
+
+        <div class="evidence-snippet">{{ activeCitation.snippet }}</div>
+
+        <div class="evidence-actions">
+          <t-button size="small" variant="outline" @click="copyText(activeCitation.snippet)">
+            <template #icon><CopyIcon /></template>
+            复制原文条款
+          </t-button>
+          <t-button size="small" variant="text" theme="primary" @click="router.push('/knowledge')">
+            前往知识库管理
+          </t-button>
+        </div>
+      </div>
+    </t-drawer>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import request, { type ApiResult } from '@/api/request'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { marked } from 'marked'
+import { MessagePlugin } from 'tdesign-vue-next'
+import {
+  AddIcon,
+  BookOpenIcon,
+  ChatMessageIcon,
+  CopyIcon,
+  DeleteIcon,
+  EditIcon,
+  FilePasteIcon,
+  SendIcon,
+  StopCircleIcon,
+  TaskCheckedIcon
+} from 'tdesign-icons-vue-next'
+import request, { API_BASE_URL, type ApiResult } from '@/api/request'
+import { useAuthStore } from '@/stores/auth'
+import type { KbCategory, OaApprovalOrder, OaDraftExtractVO, RagCitation, RagMessageVO, RagSession } from '@/types/api'
+import { roleLabel, visibilityLabel } from '@/utils/format'
 
-interface RagCitation {
-  docId: number
-  title: string
-  visibility: string
-  snippet: string
-  score: number
+marked.setOptions({ breaks: true, gfm: true })
+
+const router = useRouter()
+const authStore = useAuthStore()
+
+const categories = ref<KbCategory[]>([])
+const sessions = ref<RagSession[]>([])
+const activeSessionId = ref<number | null>(null)
+const selectedCategoryId = ref<number | undefined>(undefined)
+const messages = ref<RagMessageVO[]>([])
+
+const loadingSessions = ref(false)
+const loadingMessages = ref(false)
+const streaming = ref(false)
+const question = ref('')
+const msgScrollRef = ref<HTMLElement | null>(null)
+
+const renamingId = ref<number | null>(null)
+const renameTitle = ref('')
+
+const citationDrawerVisible = ref(false)
+const activeCitation = ref<RagCitation | null>(null)
+
+const draftVisible = ref(false)
+const extractingDraft = ref(false)
+const submittingDraft = ref(false)
+const draftForm = reactive({
+  bizType: 'EXPENSE',
+  title: '',
+  amount: 0,
+  city: '',
+  days: 1,
+  leaveType: 'ANNUAL',
+  itemSpec: '',
+  reason: ''
+})
+
+let abortController: AbortController | null = null
+
+const starterPrompts = [
+  '普通员工去北京和青岛出差的住宿费上限分别是多少？',
+  '连续请假 4 天和病假 3 天分别需要哪些审批与证明？',
+  '我上周去上海出差住了 3 晚，报销住宿费 2400 元，帮我发起报销审批'
+]
+
+const activeSessionTitle = computed(() => {
+  if (!activeSessionId.value) return '新制度对话'
+  return sessions.value.find((s) => s.id === activeSessionId.value)?.title || '制度问答'
+})
+
+function categoryName(id?: number) {
+  return categories.value.find((c) => c.id === id)?.name || ''
 }
 
-const question = ref('')
-const answer = ref('')
-const citations = ref<RagCitation[]>([])
-const loading = ref(false)
+function renderMarkdown(text: string): string {
+  return String(marked.parse(text || ''))
+}
 
-async function handleAsk() {
-  if (!question.value.trim()) return
-  loading.value = true
+function scrollToBottom() {
+  nextTick(() => {
+    if (msgScrollRef.value) {
+      msgScrollRef.value.scrollTop = msgScrollRef.value.scrollHeight
+    }
+  })
+}
+
+async function loadCategories() {
+  const { data } = await request.get<ApiResult<KbCategory[]>>('/rag/categories')
+  categories.value = data.data || []
+}
+
+async function loadSessions(selectFirst = false) {
+  loadingSessions.value = true
   try {
-    const { data } = await request.post<ApiResult<{ answer: string; citations: RagCitation[] }>>('/rag/chat', {
-      question: question.value
-    })
-    answer.value = data.data.answer
-    citations.value = data.data.citations
+    const { data } = await request.get<ApiResult<RagSession[]>>('/rag/sessions')
+    sessions.value = data.data || []
+    if (selectFirst && sessions.value.length > 0 && !activeSessionId.value) {
+      await selectSession(sessions.value[0])
+    }
   } finally {
-    loading.value = false
+    loadingSessions.value = false
   }
 }
+
+async function selectSession(session: RagSession) {
+  if (streaming.value) stopStream()
+  activeSessionId.value = session.id
+  selectedCategoryId.value = session.categoryId ?? undefined
+  loadingMessages.value = true
+  try {
+    const { data } = await request.get<ApiResult<RagMessageVO[]>>(`/rag/sessions/${session.id}/messages`)
+    messages.value = data.data || []
+    scrollToBottom()
+  } finally {
+    loadingMessages.value = false
+  }
+}
+
+function startNewSession() {
+  if (streaming.value) stopStream()
+  activeSessionId.value = null
+  messages.value = []
+  draftVisible.value = false
+}
+
+function beginRename(s: RagSession) {
+  renamingId.value = s.id
+  renameTitle.value = s.title
+}
+
+async function commitRename(s: RagSession) {
+  if (renamingId.value !== s.id) return
+  const next = renameTitle.value.trim()
+  renamingId.value = null
+  if (!next || next === s.title) return
+  const { data } = await request.put<ApiResult<RagSession>>(`/rag/sessions/${s.id}`, {
+    title: next,
+    categoryId: s.categoryId
+  })
+  s.title = data.data.title
+}
+
+async function removeSession(id: number) {
+  await request.delete(`/rag/sessions/${id}`)
+  sessions.value = sessions.value.filter((s) => s.id !== id)
+  if (activeSessionId.value === id) {
+    activeSessionId.value = null
+    messages.value = []
+  }
+  MessagePlugin.success('会话已删除')
+}
+
+function usePrompt(prompt: string) {
+  question.value = prompt
+}
+
+function onKeydown(_val: string, ctx: { e: KeyboardEvent }) {
+  if (ctx.e.key === 'Enter' && !ctx.e.shiftKey) {
+    ctx.e.preventDefault()
+    if (!streaming.value && question.value.trim()) {
+      sendStream()
+    }
+  }
+}
+
+function stopStream() {
+  if (abortController) {
+    abortController.abort()
+    abortController = null
+  }
+  streaming.value = false
+  const last = messages.value[messages.value.length - 1]
+  if (last && last.streaming) {
+    last.streaming = false
+  }
+}
+
+async function sendStream() {
+  const q = question.value.trim()
+  if (!q || streaming.value) return
+
+  question.value = ''
+  messages.value.push({ role: 'user', content: q })
+  const assistantMsg = reactive<RagMessageVO>({
+    role: 'assistant',
+    content: '',
+    citations: [],
+    streaming: true
+  })
+  messages.value.push(assistantMsg)
+  scrollToBottom()
+
+  streaming.value = true
+  abortController = new AbortController()
+
+  try {
+    const token = localStorage.getItem('yosoo_token') || ''
+    const res = await fetch(`${API_BASE_URL}/rag/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        Authorization: token ? `Bearer ${token}` : ''
+      },
+      body: JSON.stringify({
+        question: q,
+        sessionId: activeSessionId.value,
+        categoryId: selectedCategoryId.value || null
+      }),
+      signal: abortController.signal
+    })
+
+    if (!res.ok || !res.body) {
+      throw new Error(`流式请求失败 (HTTP ${res.status})`)
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+    let buffer = ''
+    let streamDone = false
+
+    const handleEventBlock = (rawBlock: string) => {
+      const lines = rawBlock.split(/\r?\n/)
+      let eventName = 'message'
+      const dataLines: string[] = []
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim()
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart())
+        }
+      }
+      const dataStr = dataLines.join('\n')
+      if (!dataStr) return
+
+      if (eventName === 'session') {
+        try {
+          const parsed = JSON.parse(dataStr) as { sessionId: number }
+          if (parsed.sessionId && activeSessionId.value !== parsed.sessionId) {
+            activeSessionId.value = parsed.sessionId
+            loadSessions(false)
+          }
+        } catch {
+          // ignore
+        }
+      } else if (eventName === 'citations') {
+        try {
+          assistantMsg.citations = JSON.parse(dataStr) as RagCitation[]
+        } catch {
+          // ignore
+        }
+      } else if (eventName === 'message') {
+        if (dataStr === '[DONE]') {
+          streamDone = true
+          assistantMsg.streaming = false
+          return
+        }
+        try {
+          const parsed = JSON.parse(dataStr) as { token?: string }
+          assistantMsg.content += parsed.token ?? dataStr
+        } catch {
+          assistantMsg.content += dataStr
+        }
+        scrollToBottom()
+      } else if (eventName === 'error') {
+        streamDone = true
+        assistantMsg.streaming = false
+        try {
+          const parsed = JSON.parse(dataStr) as { message?: string }
+          MessagePlugin.error(parsed.message || '流式回答中断')
+        } catch {
+          MessagePlugin.error('流式回答中断')
+        }
+      } else if (eventName === 'done') {
+        streamDone = true
+        assistantMsg.streaming = false
+      }
+    }
+
+    while (!streamDone) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split(/\r?\n\r?\n/)
+      buffer = blocks.pop() || ''
+      for (const block of blocks) {
+        if (block.trim()) handleEventBlock(block)
+        if (streamDone) break
+      }
+      if (streamDone) {
+        await reader.cancel().catch(() => {})
+        break
+      }
+    }
+    if (!streamDone && buffer.trim()) handleEventBlock(buffer)
+  } catch (err: unknown) {
+    if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      const msg = err instanceof Error ? err.message : '问答请求失败'
+      MessagePlugin.error(msg)
+      if (!assistantMsg.content) {
+        assistantMsg.content = `请求异常：${msg}`
+      }
+    }
+  } finally {
+    assistantMsg.streaming = false
+    streaming.value = false
+    abortController = null
+    loadSessions(false)
+    scrollToBottom()
+  }
+}
+
+function openCitation(cit: RagCitation) {
+  activeCitation.value = cit
+  citationDrawerVisible.value = true
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    MessagePlugin.success('已复制到剪贴板')
+  } catch {
+    MessagePlugin.warning('复制失败，请手动选中复制')
+  }
+}
+
+async function extractDraftFromText(sourceText: string) {
+  const prompt = sourceText.trim()
+  if (!prompt) {
+    MessagePlugin.warning('请先输入审批需求描述')
+    return
+  }
+  extractingDraft.value = true
+  try {
+    const { data } = await request.post<ApiResult<OaDraftExtractVO>>('/rag/chat/extract-oa', { prompt })
+    const d = data.data
+    draftForm.bizType = d.bizType || 'EXPENSE'
+    draftForm.title = d.title || ''
+    draftForm.amount = Number(d.amount || 0)
+    draftForm.city = d.city || ''
+    draftForm.days = Number(d.days || 1)
+    draftForm.leaveType = d.leaveType || 'ANNUAL'
+    draftForm.itemSpec = d.itemSpec || ''
+    draftForm.reason = d.reason || prompt
+    draftVisible.value = true
+    MessagePlugin.success('已识别结构化审批草稿，请核对后提交')
+  } finally {
+    extractingDraft.value = false
+  }
+}
+
+async function submitDraftOrder() {
+  if (!draftForm.title.trim() || !draftForm.reason.trim()) {
+    MessagePlugin.warning('请完善审批标题与事由')
+    return
+  }
+  submittingDraft.value = true
+  try {
+    const { data } = await request.post<ApiResult<OaApprovalOrder>>('/oa/approvals', {
+      bizType: draftForm.bizType,
+      title: draftForm.title.trim(),
+      amount: draftForm.bizType === 'LEAVE' ? 0 : draftForm.amount,
+      city: draftForm.bizType === 'EXPENSE' ? draftForm.city : null,
+      days: draftForm.bizType === 'PURCHASE' ? 1 : draftForm.days,
+      leaveType: draftForm.bizType === 'LEAVE' ? draftForm.leaveType : null,
+      itemSpec: draftForm.bizType === 'PURCHASE' ? draftForm.itemSpec : null,
+      reason: draftForm.reason.trim()
+    })
+    draftVisible.value = false
+    MessagePlugin.success(`审批单 ${data.data.orderNo} 已发起，AI 预审评级：${data.data.aiRiskLevel || '已评估'}`)
+    router.push(`/approvals?orderId=${data.data.id}`)
+  } finally {
+    submittingDraft.value = false
+  }
+}
+
+onMounted(async () => {
+  await loadCategories()
+  await loadSessions(true)
+})
+
+onBeforeUnmount(stopStream)
 </script>
+
+<style scoped>
+.chat-shell {
+  height: calc(100vh - 88px);
+  display: grid;
+  grid-template-columns: 252px minmax(0, 1fr);
+  gap: 14px;
+  min-height: 520px;
+}
+
+.session-rail {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.rail-top {
+  padding: 14px 12px 12px;
+  border-bottom: 1px solid var(--ys-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.scope-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.scope-label {
+  font-size: 11.5px;
+  color: var(--ys-ink-muted);
+}
+
+.session-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--ys-ink-secondary);
+  transition: background-color var(--ys-transition), color var(--ys-transition);
+}
+
+.session-row:hover {
+  background: var(--ys-bg-subtle);
+  color: var(--ys-ink-primary);
+}
+
+.session-row.active {
+  background: var(--ys-brand-soft);
+  color: var(--ys-brand);
+  font-weight: 500;
+}
+
+.session-icon {
+  flex-shrink: 0;
+}
+
+.session-title {
+  flex: 1;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-ops {
+  display: flex;
+  opacity: 0;
+  transition: opacity var(--ys-transition);
+}
+
+.session-row:hover .session-ops {
+  opacity: 1;
+}
+
+.rail-empty {
+  padding: 20px 10px;
+  font-size: 12.5px;
+  color: var(--ys-ink-muted);
+  text-align: center;
+  line-height: 1.6;
+}
+
+.chat-main {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.chat-head {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--ys-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.chat-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chat-head-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ys-ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-acl-note {
+  font-size: 12px;
+  color: var(--ys-ink-muted);
+  white-space: nowrap;
+}
+
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px;
+}
+
+.chat-welcome {
+  max-width: 560px;
+  margin: 48px auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.welcome-title {
+  margin: 6px 0 6px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ys-ink-primary);
+}
+
+.welcome-desc {
+  margin: 0 0 20px;
+  font-size: 13.5px;
+  color: var(--ys-ink-secondary);
+  line-height: 1.6;
+}
+
+.prompt-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.prompt-chip {
+  border: 1px solid var(--ys-border);
+  background: var(--ys-bg-subtle);
+  border-radius: 8px;
+  padding: 10px 14px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--ys-ink-primary);
+  cursor: pointer;
+  transition: border-color var(--ys-transition), background-color var(--ys-transition);
+}
+
+.prompt-chip:hover {
+  border-color: var(--ys-brand);
+  background: var(--ys-brand-soft);
+}
+
+.msg-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+.msg-row {
+  display: flex;
+}
+
+.msg-row.user {
+  justify-content: flex-end;
+}
+
+.msg-row.assistant {
+  justify-content: flex-start;
+}
+
+.msg-bubble {
+  max-width: 84%;
+  border-radius: 10px;
+  padding: 12px 16px;
+}
+
+.msg-row.user .msg-bubble {
+  background: var(--ys-brand);
+  color: #ffffff;
+}
+
+.user-text {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+.msg-row.assistant .msg-bubble {
+  background: var(--ys-bg-subtle);
+  border: 1px solid var(--ys-border);
+  width: 100%;
+  max-width: 100%;
+}
+
+.citation-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ys-border);
+}
+
+.citation-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--ys-border-strong);
+  background: #ffffff;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--ys-ink-primary);
+  cursor: pointer;
+  transition: border-color var(--ys-transition), color var(--ys-transition);
+}
+
+.citation-pill:hover {
+  border-color: var(--ys-brand);
+  color: var(--ys-brand);
+}
+
+.cit-title {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cit-score {
+  color: var(--ys-ink-muted);
+  font-size: 11px;
+}
+
+.msg-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.draft-panel {
+  margin: 0 18px 10px;
+  padding: 12px 14px;
+  background: var(--ys-brand-soft);
+  border: 1px solid #c6dcff;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.draft-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.draft-icon {
+  color: var(--ys-brand);
+}
+
+.draft-sub {
+  font-size: 12px;
+  color: var(--ys-ink-secondary);
+}
+
+.draft-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.draft-bottom {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.draft-reason {
+  flex: 1;
+}
+
+.composer {
+  padding: 12px 18px 14px;
+  border-top: 1px solid var(--ys-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--ys-bg-surface);
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.composer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.composer-hint {
+  font-size: 12px;
+  color: var(--ys-ink-muted);
+}
+
+.evidence-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.evidence-head h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ys-ink-primary);
+}
+
+.evidence-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.evidence-snippet {
+  padding: 14px 16px;
+  background: var(--ys-bg-subtle);
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ys-ink-primary);
+  white-space: pre-wrap;
+}
+
+.evidence-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+@media (max-width: 960px) {
+  .chat-shell {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .session-rail {
+    max-height: 220px;
+  }
+  .draft-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+</style>

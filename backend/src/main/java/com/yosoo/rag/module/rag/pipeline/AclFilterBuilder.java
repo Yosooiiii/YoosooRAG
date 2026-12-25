@@ -1,45 +1,65 @@
 package com.yosoo.rag.module.rag.pipeline;
 
 import com.yosoo.rag.common.security.LoginUser;
+import com.yosoo.rag.module.rag.entity.KbChunk;
 import com.yosoo.rag.module.rag.entity.KnowledgeDoc;
 import org.springframework.ai.vectorstore.filter.Filter;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.stereotype.Component;
 
-/**
- * 企业级 RAG 核心：检索层 ACL 元数据权限过滤器
- * <p>
- * 设计思想（面试核心考点）：
- * 不能依赖大模型 Prompt "嘴上保密"，必须在向量数据库检索阶段通过 Metadata Filter 物理过滤：
- * - ADMIN：可检索全部知识库文档
- * - 非管理员：仅允许检索 visibility == 'PUBLIC' 或 (visibility == 'DEPT' && deptId == 当前用户部门ID)
- */
 @Component
 public class AclFilterBuilder {
 
     public Filter.Expression buildVectorFilter(LoginUser user) {
-        if (user == null || user.isAdmin()) {
+        return buildVectorFilter(user, null);
+    }
+
+    public Filter.Expression buildVectorFilter(LoginUser user, Long categoryId) {
+        FilterExpressionBuilder b = new FilterExpressionBuilder();
+        boolean restricted = user != null && !user.isAdmin();
+
+        if (!restricted && categoryId == null) {
             return null;
         }
-        FilterExpressionBuilder b = new FilterExpressionBuilder();
-        return b.or(
+        if (!restricted) {
+            return b.eq("categoryId", categoryId).build();
+        }
+        FilterExpressionBuilder.Op aclOp = b.or(
                 b.eq("visibility", "PUBLIC"),
                 b.and(
                         b.eq("visibility", "DEPT"),
                         b.eq("deptId", user.getDeptId())
                 )
-        ).build();
+        );
+        if (categoryId != null) {
+            return b.and(b.eq("categoryId", categoryId), aclOp).build();
+        }
+        return aclOp.build();
     }
 
     public boolean canAccess(KnowledgeDoc doc, LoginUser user) {
+        if (doc == null || user == null) {
+            return false;
+        }
+        return checkAccess(doc.getVisibility(), doc.getDeptId(), user);
+    }
+
+    public boolean canAccessChunk(KbChunk chunk, LoginUser user) {
+        if (chunk == null || user == null) {
+            return false;
+        }
+        return checkAccess(chunk.getVisibility(), chunk.getDeptId(), user);
+    }
+
+    private boolean checkAccess(String visibility, Long deptId, LoginUser user) {
         if (user.isAdmin()) {
             return true;
         }
-        if ("PUBLIC".equalsIgnoreCase(doc.getVisibility())) {
+        if ("PUBLIC".equalsIgnoreCase(visibility)) {
             return true;
         }
-        return "DEPT".equalsIgnoreCase(doc.getVisibility())
-                && doc.getDeptId() != null
-                && doc.getDeptId().equals(user.getDeptId());
+        return "DEPT".equalsIgnoreCase(visibility)
+                && deptId != null
+                && deptId.equals(user.getDeptId());
     }
 }

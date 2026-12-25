@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:flowable="http://flowable.org/bpmn"
+             targetNamespace="http://yosoo.com/oa/processes">
+    <process id="purchaseApprovalProcess" name="设备与物料采购审批流（含AI预算合规预审）" isExecutable="true">
+        <startEvent id="startEvent" name="发起采购申请"/>
+        <sequenceFlow id="f1" sourceRef="startEvent" targetRef="aiComplianceAuditTask"/>
+        <serviceTask id="aiComplianceAuditTask" name="AI 采购制度预审" flowable:delegateExpression="${aiComplianceAuditDelegate}"/>
+        <sequenceFlow id="f2" sourceRef="aiComplianceAuditTask" targetRef="deptManagerApproveTask"/>
+        <userTask id="deptManagerApproveTask" name="部门经理审批" flowable:candidateGroups="MANAGER,ADMIN"/>
+        <sequenceFlow id="f3" sourceRef="deptManagerApproveTask" targetRef="managerGw"/>
+        <exclusiveGateway id="managerGw" name="经理决定"/>
+        <sequenceFlow id="f4" sourceRef="managerGw" targetRef="endRejected">
+            <conditionExpression xsi:type="tFormalExpression">${!approved}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="f5" sourceRef="managerGw" targetRef="financeApproveTask">
+            <conditionExpression xsi:type="tFormalExpression">${approved}</conditionExpression>
+        </sequenceFlow>
+        <userTask id="financeApproveTask" name="财务部预算复核" flowable:candidateGroups="FINANCE,ADMIN"/>
+        <sequenceFlow id="f6" sourceRef="financeApproveTask" targetRef="financeGw"/>
+        <exclusiveGateway id="financeGw" name="财务决定"/>
+        <sequenceFlow id="f7" sourceRef="financeGw" targetRef="endApproved">
+            <conditionExpression xsi:type="tFormalExpression">${approved}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="f8" sourceRef="financeGw" targetRef="endRejected">
+            <conditionExpression xsi:type="tFormalExpression">${!approved}</conditionExpression>
+        </sequenceFlow>
+        <endEvent id="endApproved" name="审批通过"/>
+        <endEvent id="endRejected" name="审批驳回"/>
+    </process>
+</definitions>
