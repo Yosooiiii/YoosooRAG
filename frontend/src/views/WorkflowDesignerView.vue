@@ -25,6 +25,11 @@
           </t-button>
         </t-dropdown>
 
+        <t-button size="small" theme="primary" variant="outline" @click="aiDrawerVisible = true">
+          <template #icon><CpuIcon /></template>
+          AI 生成流程
+        </t-button>
+
         <t-tag v-if="meta.deployed" size="small" variant="light" theme="success">
           已部署 v{{ meta.version || 1 }}
         </t-tag>
@@ -377,6 +382,67 @@
         </template>
       </aside>
     </div>
+
+    <t-drawer
+      v-model:visible="aiDrawerVisible"
+      header="AI 自然语言自动画流程"
+      size="500px"
+      :close-btn="true"
+      :footer="false"
+    >
+      <div class="wf-ai-drawer">
+        <p class="wf-ai-intro">
+          直接用大白话描述你的审批流转规则（如审批角色、金额或天数条件、是否需要 AI 合规预审），DeepSeek 将自动生成可执行节点与条件连线并渲染到画板。
+        </p>
+
+        <div class="wf-ai-examples">
+          <div class="wf-ai-label">快速填入需求示例</div>
+          <div class="wf-ai-chip-list">
+            <button
+              v-for="ex in aiPromptExamples"
+              :key="ex.title"
+              type="button"
+              class="wf-ai-chip"
+              @click="aiForm.prompt = ex.prompt; aiForm.bizType = ex.bizType"
+            >
+              <span class="wf-ai-chip-title">{{ ex.title }}</span>
+              <span class="wf-ai-chip-desc">{{ ex.prompt }}</span>
+            </button>
+          </div>
+        </div>
+
+        <t-form label-align="top" @submit="generateWorkflowWithAi">
+          <t-form-item label="业务类型偏好（可选，留空由 AI 自动识别）">
+            <t-select v-model="aiForm.bizType" clearable placeholder="自动识别">
+              <t-option value="EXPENSE" label="差旅报销 (EXPENSE)" />
+              <t-option value="LEAVE" label="请假申请 (LEAVE)" />
+              <t-option value="PURCHASE" label="设备采购 (PURCHASE)" />
+              <t-option value="CONTRACT" label="合同用印 (CONTRACT)" />
+            </t-select>
+          </t-form-item>
+
+          <t-form-item label="描述你的审批流程需求" required-mark>
+            <t-textarea
+              v-model="aiForm.prompt"
+              :autosize="{ minRows: 4, maxRows: 8 }"
+              placeholder="例如：员工发起设备采购申请，先经过 AI 合规预审，再由部门经理审批；经理同意后如果金额超过 10000 元或 AI 判定高风险，则必须依次经过财务部复核和综合管理部终审，否则直接通过。"
+            />
+          </t-form-item>
+
+          <t-button theme="primary" type="submit" block :loading="generatingAi">
+            <template #icon><CpuIcon /></template>
+            {{ generatingAi ? 'DeepSeek 正在编排节点与条件...' : 'AI 自动绘制流程图' }}
+          </t-button>
+        </t-form>
+
+        <t-alert
+          v-if="aiExplanation"
+          theme="success"
+          :message="aiExplanation"
+          style="margin-top: 14px"
+        />
+      </div>
+    </t-drawer>
 
     <t-drawer
       v-model:visible="xmlDrawerVisible"
@@ -1189,6 +1255,80 @@ async function previewBpmnXml() {
   }
 }
 
+const aiDrawerVisible = ref(false)
+const generatingAi = ref(false)
+const aiExplanation = ref('')
+const aiForm = reactive({
+  prompt: '',
+  bizType: ''
+})
+
+const aiPromptExamples = [
+  {
+    title: '大额采购风控三级流',
+    bizType: 'PURCHASE',
+    prompt: '员工发起设备采购申请，先经过 AI 合规预审，再由部门经理审批；经理同意后如果金额超过 10000 元或 AI 判定高风险，须依次经过财务部复核和综合管理部总监终审，否则直接通过。'
+  },
+  {
+    title: '出差报销智能分流',
+    bizType: 'EXPENSE',
+    prompt: '出差报销先由 AI 核对住宿费标准，接着部门经理审批；经理同意且金额超过 3000 元或 AI 标记高风险时转财务复核，否则经理同意后直接归档通过。'
+  },
+  {
+    title: '长假分级审批流',
+    bizType: 'LEAVE',
+    prompt: '员工请假先走 AI 考勤制度预审，部门经理审批；3 天以内经理同意即通过，超过 3 天或高风险须追加综合管理部总监复核。'
+  },
+  {
+    title: '合同用印严控流',
+    bizType: 'CONTRACT',
+    prompt: '合同用印申请先由 AI 做合同法务与付款风险预审，依次经过业务部门经理初审、财务部款项复核、综合管理部终审用印，任一节点驳回则直接结束。'
+  }
+]
+
+async function generateWorkflowWithAi() {
+  if (!aiForm.prompt.trim()) {
+    MessagePlugin.warning('请先描述你的审批流程需求')
+    return
+  }
+  generatingAi.value = true
+  aiExplanation.value = ''
+  try {
+    const { data } = await request.post<ApiResult<{
+      modelKey: string
+      name: string
+      bizType: string
+      description: string
+      explanation: string
+      graph: WorkflowGraph
+      mockMode: boolean
+    }>>('/oa/models/ai-generate', {
+      prompt: aiForm.prompt.trim(),
+      bizType: aiForm.bizType || undefined
+    })
+    const res = data.data
+    currentModelId.value = null
+    meta.modelKey = res.modelKey || `custom_ai_${Date.now() % 10000}`
+    meta.name = res.name || 'AI 生成流程'
+    meta.bizType = res.bizType || 'EXPENSE'
+    meta.description = res.description || ''
+    meta.deployed = false
+    meta.version = 1
+    meta.processDefinitionId = ''
+    nodes.value = (res.graph?.nodes || []).map((n) => ({ ...n }))
+    edges.value = (res.graph?.edges || []).map((e) => ({ ...e }))
+    selectedNodeId.value = null
+    selectedEdgeId.value = null
+    autoLayout()
+    resetView()
+    aiExplanation.value = res.explanation || '流程图已生成，可直接微调节点或一键部署至 Flowable 7。'
+    MessagePlugin.success(res.mockMode ? '已通过规则引擎自动绘制流程图' : 'DeepSeek 已自动绘制流程图！可继续微调或一键部署')
+    aiDrawerVisible.value = false
+  } finally {
+    generatingAi.value = false
+  }
+}
+
 async function copyXml() {
   if (!previewXml.value) return
   try {
@@ -1740,5 +1880,70 @@ onBeforeUnmount(() => {
   line-height: 1.55;
   overflow: auto;
   max-height: calc(100vh - 160px);
+}
+
+.wf-ai-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wf-ai-intro {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ys-ink-secondary);
+  line-height: 1.6;
+}
+
+.wf-ai-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wf-ai-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ys-ink-secondary);
+}
+
+.wf-ai-chip-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wf-ai-chip {
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  background: var(--ys-bg-subtle);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color var(--ys-transition), background-color var(--ys-transition);
+}
+
+.wf-ai-chip:hover {
+  border-color: var(--ys-brand);
+  background: var(--ys-brand-soft);
+}
+
+.wf-ai-chip-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ys-ink-primary);
+}
+
+.wf-ai-chip-desc {
+  font-size: 11.5px;
+  color: var(--ys-ink-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.4;
 }
 </style>

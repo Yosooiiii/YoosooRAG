@@ -1,10 +1,14 @@
 package com.yosoo.rag.module.oa.controller;
 
 import com.yosoo.rag.common.annotation.AuditLog;
+import com.yosoo.rag.common.annotation.RateLimit;
 import com.yosoo.rag.common.api.Result;
 import com.yosoo.rag.common.security.SecurityContextHelper;
+import com.yosoo.rag.module.oa.dto.AiWorkflowGenerateRequest;
+import com.yosoo.rag.module.oa.dto.AiWorkflowGenerateResponse;
 import com.yosoo.rag.module.oa.dto.ProcessModelRequest;
 import com.yosoo.rag.module.oa.entity.OaProcessModel;
+import com.yosoo.rag.module.oa.service.AiWorkflowGeneratorService;
 import com.yosoo.rag.module.oa.service.OaProcessModelService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -23,6 +27,7 @@ import java.util.Map;
 public class OaProcessModelController {
 
     private final OaProcessModelService modelService;
+    private final AiWorkflowGeneratorService aiWorkflowGeneratorService;
 
     @Operation(summary = "查询全部自定义流程模型")
     @GetMapping
@@ -76,5 +81,14 @@ public class OaProcessModelController {
     @PostMapping("/{id}/deploy")
     public Result<OaProcessModel> deployModel(@PathVariable Long id) {
         return Result.ok(modelService.deployModel(id, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "AI 自然语言自动生成可视化流程图")
+    @RateLimit(key = "oa:ai-workflow", permitsPerMinute = 15)
+    @PreAuthorize("@ss.hasPerm('oa:process:design')")
+    @AuditLog(module = "OA", action = "AI_GENERATE_WORKFLOW")
+    @PostMapping("/ai-generate")
+    public Result<AiWorkflowGenerateResponse> aiGenerate(@Valid @RequestBody AiWorkflowGenerateRequest request) {
+        return Result.ok(aiWorkflowGeneratorService.generate(request, SecurityContextHelper.getCurrentUser()));
     }
 }
