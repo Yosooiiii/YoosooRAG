@@ -386,7 +386,12 @@ INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, path, component, perm
     (26, 2, '存储与文件', 'C', '/admin/storage', 'StorageFileView', 'sys:storage:list', 'server', 6),
     (261, 26, '存储与文件维护', 'F', NULL, NULL, 'sys:storage:edit', NULL, 1),
     (3, 0, '系统监控', 'M', '/monitor', NULL, NULL, 'chart-analytics', 3),
-    (31, 3, '操作审计日志', 'C', '/admin/audit', 'AuditLogView', 'monitor:audit:list', 'history', 1)
+    (31, 3, '操作审计日志', 'C', '/admin/audit', 'AuditLogView', 'monitor:audit:list', 'history', 1),
+    (32, 3, '在线会话', 'C', '/monitor/online', 'OnlineSessionView', 'monitor:online:list', 'user-circle', 2),
+    (321, 32, '强制下线', 'F', NULL, NULL, 'monitor:online:kick', NULL, 1),
+    (33, 3, '登录日志', 'C', '/monitor/login-logs', 'LoginLogView', 'monitor:login:list', 'login', 3),
+    (34, 3, 'AI 提问审计', 'C', '/monitor/ai-logs', 'AiQueryLogView', 'monitor:ai:list', 'chat-bubble', 4),
+    (35, 3, '服务运行监控', 'C', '/monitor/server', 'ServerMonitorView', 'monitor:server:list', 'dashboard', 5)
 ON CONFLICT DO NOTHING;
 
 INSERT INTO sys_role_menu (role_id, menu_id)
@@ -394,7 +399,7 @@ SELECT 1, id FROM sys_menu
 ON CONFLICT DO NOTHING;
 
 INSERT INTO sys_role_menu (role_id, menu_id) VALUES
-    (2,1),(2,11),(2,12),(2,121),(2,13),(2,14),(2,15),(2,151),(2,2),(2,21),(2,25),(2,3),(2,31),
+    (2,1),(2,11),(2,12),(2,121),(2,13),(2,14),(2,15),(2,151),(2,2),(2,21),(2,25),(2,3),(2,31),(2,34),
     (3,1),(3,11),(3,12),(3,121),(3,13),(3,14),(3,15),(3,151),(3,2),(3,25),(3,3),(3,31),
     (4,1),(4,11),(4,12),(4,13),(4,14),(4,15),(4,2),(4,25)
 ON CONFLICT DO NOTHING;

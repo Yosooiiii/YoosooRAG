@@ -420,3 +420,106 @@ export interface SysAuditLog {
   errorMsg?: string
   createdAt?: string
 }
+
+export interface OnlineSession {
+  tokenId: string
+  userId: number
+  username: string
+  nickname?: string
+  deptName?: string
+  roleCode?: string
+  clientIp?: string
+  browser?: string
+  os?: string
+  loginTime?: string
+  lastActiveAt?: string
+  expireAt?: string
+  current?: boolean
+}
+
+export interface LoginLog {
+  id: number
+  traceId?: string
+  username: string
+  clientIp?: string
+  browser?: string
+  os?: string
+  status: string
+  message?: string
+  costMs?: number
+  createdAt: string
+}
+
+export interface LoginLogStats {
+  successCount: number
+  failCount: number
+  topFailIps: { ip: string; count: number }[]
+  perDay: { date: string; success: number; fail: number }[]
+}
+
+export interface AiQueryLog {
+  id: number
+  traceId?: string
+  username: string
+  deptId?: number
+  roleCode?: string
+  scene: string
+  question?: string
+  answerPreview?: string
+  matchedDocCount?: number
+  aclFilteredCount?: number
+  promptTokens?: number
+  completionTokens?: number
+  totalTokens?: number
+  costMs?: number
+  feedback?: string
+  status: string
+  errorMsg?: string
+  createdAt: string
+}
+
+export interface AiQueryStats {
+  totalQueries: number
+  successRate: number
+  avgCostMs: number
+  totalTokens: number
+  aclBlockedTotal: number
+  downvoteCount: number
+  upvoteCount: number
+  topUsers: { username: string; count: number }[]
+  perDay: { date: string; count: number; tokens: number }[]
+  byScene: { scene: string; count: number }[]
+}
+
+export interface ServerMetrics {
+  status: string
+  collectedAt: string
+  jvm: {
+    uptimeMs: number
+    startTime?: string
+    javaVersion?: string
+    vmName?: string
+    heapUsedMb: number
+    heapCommittedMb?: number
+    heapMaxMb: number
+    nonHeapUsedMb: number
+    nonHeapCommittedMb?: number
+  }
+  cpu: { processCpuLoad: number; systemCpuLoad: number; availableProcessors: number; systemLoadAverage: number }
+  threads: { live: number; peak: number; daemon: number; virtualThreadsEnabled: boolean }
+  gc: { name: string; count: number; timeMs: number }[]
+  disk: { totalGb: number; freeGb: number; usedPercent?: number }
+  hikari: { active?: number; idle?: number; total?: number; waiting?: number; maxPoolSize?: number }
+  caches: { name: string; estimatedSize: number; hitCount: number; missCount: number; hitRate: number; evictionCount: number }[]
+  rateLimit: { totalBlocked: number }
+  flowable: { deployedDefinitions: number; runningInstances: number; openTasks: number }
+  business: { users: number; documents: number; chunks: number; onlineSessions: number; orders: number; unreadNotifications: number }
+}
+
+export interface ServerHistoryPoint {
+  time: number
+  heapUsedMb: number
+  cpuLoad: number
+  liveThreads: number
+  hikariActive: number
+}

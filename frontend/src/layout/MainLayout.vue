@@ -75,6 +75,22 @@
         </t-menu-group>
 
         <t-menu-group title="系统监控">
+          <t-menu-item value="/monitor/online">
+            <template #icon><UserListIcon /></template>
+            在线会话
+          </t-menu-item>
+          <t-menu-item value="/monitor/login-logs">
+            <template #icon><LoginIcon /></template>
+            登录日志
+          </t-menu-item>
+          <t-menu-item value="/monitor/ai-logs">
+            <template #icon><ChartLineIcon /></template>
+            AI 提问审计
+          </t-menu-item>
+          <t-menu-item value="/monitor/server">
+            <template #icon><ServerIcon /></template>
+            服务运行监控
+          </t-menu-item>
           <t-menu-item value="/admin/audit">
             <template #icon><HistoryIcon /></template>
             操作审计日志
@@ -309,6 +325,10 @@ import {
   FileEditIcon,
   HardDiskStorageIcon,
   HistoryIcon,
+  UserListIcon,
+  LoginIcon,
+  ChartLineIcon,
+  ServerIcon,
   LogoutIcon,
   MenuApplicationIcon,
   MenuFoldIcon,
@@ -378,6 +398,10 @@ const allCommands: CommandItem[] = [
   { id: 'nav-dicts', group: '系统管理', label: '数据字典', desc: '全局业务字典类型与标签样式维护', keywords: 'zidian shuju dict type data tag', action: () => router.push('/admin/dicts') },
   { id: 'nav-set', group: '系统管理', label: '参数与 AI 配置', desc: '安全、存储、RAG 参数、模型提示词与合规阈值', keywords: 'peizhi settings config security rag ai policy', action: () => router.push('/settings') },
   { id: 'nav-storage', group: '系统管理', label: '存储与文件', desc: '本地/MinIO/OSS/COS 存储引擎与文件台账', keywords: 'cunchu wenjian storage minio oss cos file upload', action: () => router.push('/admin/storage') },
+  { id: 'nav-online', group: '系统监控', label: '在线会话', desc: '在线用户与强制下线', keywords: 'zaixian huihua online session kick', action: () => router.push('/monitor/online') },
+  { id: 'nav-login-logs', group: '系统监控', label: '登录日志', desc: '登录成败、来源 IP 与趋势', keywords: 'denglu rizhi login log', action: () => router.push('/monitor/login-logs') },
+  { id: 'nav-ai-logs', group: '系统监控', label: 'AI 提问审计', desc: 'AI 提问、Token、ACL 拦截与反馈', keywords: 'ai tiwen shenji token acl audit', action: () => router.push('/monitor/ai-logs') },
+  { id: 'nav-server', group: '系统监控', label: '服务运行监控', desc: 'JVM、CPU、连接池与缓存实时指标', keywords: 'fuwu yunxing jiankong server jvm cpu hikari cache', action: () => router.push('/monitor/server') },
   { id: 'nav-audit', group: '系统监控', label: '操作审计日志', desc: '全链路 TraceId 审计与请求参数溯源', keywords: 'shenji rizhi audit log traceId monitor', action: () => router.push('/admin/audit') }
 ]
 

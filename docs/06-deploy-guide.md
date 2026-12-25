@@ -1,12 +1,16 @@
-# 06 - 生产部署全攻略（阿里云 2C2G 与零成本云 PaaS 双轨方案）
+# 06 - 生产部署全攻略（阿里云 2C2G 与零成本云 PaaS 双轨方案 · V4）
 
 本文档提供两套经过实测调优的完整上线方案，你可以根据预算和访问网络环境自由选择：
 
 * **方案 A — 阿里云 2C2G Ubuntu ECS 单机全栈部署**：国内访问延迟极低（20~50ms）、可控性强、数据完全私有，适合企业演示、毕业设计答辩与轻量级生产落地。
 * **方案 B — 零成本免费云 PaaS 组合部署（Vercel + Neon + Hugging Face Spaces）**：0 元/月永久运行，后端独享 16GB 内存，适合个人开源作品集长期在线展示。
 
-> [!WARNING]
-> **安全红线**：严禁将真实 `.env`、大模型 `API_KEY`、数据库密码、服务器公网 IP 或私钥提交到任何 Git 仓库。生产配置文件已强制通过 `.env` 环境变量注入密钥。
+> [!CAUTION]
+> **生产上线前必做安全清单**：
+> 1. **严禁**将真实 `.env`、大模型 `API_KEY`、数据库密码、服务器公网 IP 或私钥提交到任何 Git 仓库。
+> 2. **务必轮换全部默认凭证**：使用 `openssl rand -base64 48` 重新生成 `JWT_SECRET`、`POSTGRES_PASSWORD`，替换真实的 `AI_API_KEY`。
+> 3. **务必修改或禁用演示账号密码**：`sql/init.sql` 中的 `admin/manager/finance/employee` 默认密码 `123456` 仅用于本地体验，上线后请第一时间在系统后台修改强密码。
+> 4. **建议生产关闭 Swagger/Actuator 公网暴露**：仅在 Nginx 内网放行或通过环境变量关闭文档入口。
 
 ---
 
@@ -14,12 +18,12 @@
 
 ### 1. 2C2G 内存精算与稳定性设计
 
-在仅有 **2 vCPU / 2 GB RAM** 的云主机上运行「Spring Boot + Flowable + PostgreSQL + Nginx」全栈，如果不做内存限制极易触发 Linux OOM Killer。`docker-compose.prod.yml` 已提前完成精细配额：
+在仅有 **2 vCPU / 2 GB RAM** 的云主机上运行「Spring Boot 3 (JDK 21 Virtual Threads) + Flowable 7 + PostgreSQL 16 + Nginx」全栈，如果不做内存限制极易触发 Linux OOM Killer。`docker-compose.prod.yml` 已提前完成精细配额：
 
 | 容器服务 | 镜像底座 | 内存上限 (`mem_limit`) | 关键调优参数 |
 | :--- | :--- | :---: | :--- |
 | **`postgres`** | `pgvector/pgvector:pg16` | **350 MB** | `shared_buffers=128MB`、`max_connections=50`、`work_mem=4MB` |
-| **`backend`** | `eclipse-temurin:21-jre-alpine` | **900 MB** | `-Xms256m -Xmx640m -XX:+UseG1GC -XX:MaxMetaspaceSize=192m` |
+| **`backend`** | `eclipse-temurin:21-jre-alpine` | **900 MB** | `-Xms256m -Xmx640m -XX:+UseG1GC -XX:MaxMetaspaceSize=192m`，`DB_POOL_MAX=12`，优雅停机 `20s` |
 | **`frontend`** | `nginx:1.27-alpine` | **128 MB** | 静态资源 Gzip + `/api/` 关闭缓冲直透 SSE |
 | **合计容器配额** | — | **1,378 MB** | 为 Linux 内核、Docker Daemon 与 SSH 预留约 **650 MB** 缓冲 |
 
@@ -64,7 +68,7 @@ echo \
 sudo apt-get update
 sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
 
-# 配置 Docker 镜像源（建议在阿里云容器镜像服务控制台获取个人专属加速地址）
+# 配置 Docker 镜像源与日志轮转
 sudo mkdir -p /etc/docker
 sudo tee /etc/docker/daemon.json <<'EOF'
 {
@@ -87,7 +91,7 @@ sudo systemctl enable --now docker
 > [!TIP]
 > `backend/Dockerfile` 已内置阿里云 Maven 镜像（`maven.aliyun.com`），`frontend/Dockerfile` 已内置淘宝 npmmirror（`registry.npmmirror.com`），在国内 ECS 上无需任何代理即可快速完成镜像构建。
 
-### 4. 第三步：拉取代码并配置生产 `.env`
+### 4. 第三步：拉取代码并配置生产 `.env` 与持久化卷
 
 ```bash
 mkdir -p /opt/yosoo && cd /opt/yosoo
@@ -106,15 +110,21 @@ vim .env
 POSTGRES_DB=yosoo_rag
 POSTGRES_USER=yosoo
 POSTGRES_PASSWORD=请替换为高强度随机密码_例如用openssl生成
+# 2C2G 环境建议设置 10~15（默认 15，远低于 PostgreSQL max_connections=50）
+DB_POOL_MAX=12
 
 # ==================== JWT 签名密钥（至少 32 位随机字符） ====================
 # 可使用 `openssl rand -base64 48` 生成
 JWT_SECRET=请替换为至少32位以上的随机高强度密钥
 
+# ==================== V4 文件存储持久化目录 ====================
+# 配合 Docker 卷挂载，确保容器重建后「存储与文件中心」已上传文件不丢失
+STORAGE_LOCAL_DIR=/data/uploads
+
 # ==================== 大模型配置（推荐 DeepSeek 开箱即用） ====================
 AI_MOCK_ENABLED=false
 AI_BASE_URL=https://api.deepseek.com
-AI_API_KEY=sk-请替换为你的真实DeepSeek_API_Key
+AI_API_KEY=sk-请替换为你的真实API_Key
 AI_CHAT_MODEL=deepseek-chat
 
 # DeepSeek 仅提供 Chat API，保持 none 即可自动启用 BM25 + 中文 Bigram 混合检索引擎；
@@ -124,16 +134,38 @@ AI_EMBEDDING_MODEL=BAAI/bge-m3
 AI_EMBEDDING_DIMENSIONS=1024
 ```
 
+#### V4 生产部署关键增强配置（建议通过 `docker-compose.override.yml` 覆盖）
+
+为避免容器重建丢失上传文件，并确保优雅停机与连接池参数生效，可在服务器同目录新增 `docker-compose.override.yml`：
+
+```yaml
+services:
+  backend:
+    stop_grace_period: 30s
+    environment:
+      DB_POOL_MAX: ${DB_POOL_MAX:-12}
+      STORAGE_LOCAL_DIR: ${STORAGE_LOCAL_DIR:-/data/uploads}
+    volumes:
+      - yosoo_uploads:/data/uploads
+
+volumes:
+  yosoo_uploads:
+```
+
+> [!NOTE]
+> **优雅停机 (`Graceful Shutdown`) 协同说明**：
+> `application.yml` 已配置 `server.shutdown: graceful` 与 `spring.lifecycle.timeout-per-shutdown-phase: 20s`，且三大隔离线程池均配置了 `waitForTasksToCompleteOnShutdown(true)` + `awaitTerminationSeconds(15)`。将容器 `stop_grace_period` 设为 `30s`（大于 20s）可确保 `docker compose down` / 重启发布时，正在传输的 SSE 问答、AI 预审与异步审计日志全部落盘后再退出进程，避免 `SIGKILL` 截断数据。
+
 ### 5. 第四步：一键构建启动与健康检查
 
 ```bash
 # 首次构建约需 2~4 分钟（后续改代码会复用 Maven/npm 缓存层，大幅提速）
-docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml -f docker-compose.override.yml up -d --build
 
 # 查看容器运行状态与健康检查（等待 postgres 和 backend 均变为 healthy）
 docker compose -f docker-compose.prod.yml ps
 
-# 查看后端启动日志（确认 Flowable 3个流程部署成功）
+# 查看后端启动日志（确认 Flowable 4 套流程部署成功，日志含 [traceId]）
 docker compose -f docker-compose.prod.yml logs -f backend
 
 # 验证公网入口反代与后端探针
@@ -234,18 +266,22 @@ sudo crontab -e
 0 3 1 * * certbot renew --pre-hook "docker stop yosoo-frontend-prod" --post-hook "docker start yosoo-frontend-prod" --quiet
 ```
 
-### 8. 日常运维与数据库备份脚本
+### 8. 日常运维、备份与密钥轮换
 
 ```bash
-# 查看实时资源占用（验证 2C2G 内存健康）
+# 查看实时资源占用（验证 2C2G 内存健康，也可直接在前端 /monitor/server 查看）
 docker stats --no-stream
 
-# 备份 PostgreSQL 数据（建议配合 crontab 每日凌晨执行）
+# 备份 PostgreSQL 数据与上传文件（建议配合 crontab 每日凌晨执行）
 docker exec yosoo-postgres-prod pg_dump -U yosoo yosoo_rag | gzip > /opt/yosoo/backup_$(date +%F).sql.gz
+docker run --rm -v yosoo_uploads:/data:ro -v /opt/yosoo:/backup alpine tar czf /backup/uploads_$(date +%F).tar.gz -C /data .
 
-# 更新代码后平滑重新发布
-git pull && docker compose -f docker-compose.prod.yml up -d --build
+# 更新代码后平滑重新发布（触发优雅停机）
+git pull && docker compose -f docker-compose.prod.yml -f docker-compose.override.yml up -d --build
 ```
+
+> [!WARNING]
+> **密钥轮换提示**：若更换 `.env` 中的 `JWT_SECRET`，所有历史签发的 JWT 将立即失效，在线用户需重新登录；若更换 `POSTGRES_PASSWORD`，须同步在 PostgreSQL 中执行 `ALTER USER` 后再重启后端容器。
 
 ---
 
@@ -264,15 +300,12 @@ flowchart LR
 ### 第一步：在 Neon 创建免费 PostgreSQL 16 + pgvector 数据库
 
 1. 注册并登录 [Neon Console](https://console.neon.tech)，新建项目（Region 选择离目标用户较近的区域如 `Singapore`）。
-2. 打开 Neon **SQL Editor**，将本仓库 [sql/init.sql](../sql/init.sql) 的全部内容粘贴执行，初始化 `vector` 扩展、10 张业务表及演示数据。
-3. 在 Neon Dashboard 获取连接参数：
-   * `Host`（如 `ep-xxx-pooler.ap-southeast-1.aws.neon.tech`）
-   * `Database`（如 `neondb`）
-   * `User` 与 `Password`
+2. 打开 Neon **SQL Editor**，将本仓库 [sql/init.sql](../sql/init.sql) 的全部内容粘贴执行，初始化 `vector` 扩展、23 张业务表及演示数据。
+3. 在 Neon Dashboard 获取连接参数：`Host`、`Database`、`User` 与 `Password`。
 
 ### 第二步：在 Hugging Face Spaces 部署 Spring Boot 后端（16GB 免费内存）
 
-`backend/Dockerfile` 已原生支持 `${SERVER_PORT}` 环境变量，零修改适配 Hugging Face Spaces 的 `7860` 默认端口！
+`backend/Dockerfile` 已原生支持 `${SERVER_PORT}` 环境变量，零修改适配 Hugging Face Spaces 的 `7860` 默认端口。
 
 1. 登录 [Hugging Face Spaces](https://huggingface.co/spaces)，点击 **Create new Space**：
    * **SDK**：选择 **Docker** -> **Blank**
@@ -294,13 +327,15 @@ flowchart LR
 | Variable | `SPRING_PROFILES_ACTIVE` | `prod` |
 | Variable | `DB_HOST` | `ep-xxx.ap-southeast-1.aws.neon.tech` |
 | Variable | `DB_PORT` | `5432` |
+| Variable | `DB_POOL_MAX` | `8`（Serverless Postgres 建议适度调小连接池） |
 | Variable | `POSTGRES_DB` | `neondb?sslmode=require`（Neon 强制 TLS） |
 | Variable | `POSTGRES_USER` | 你的 Neon 用户名 |
 | Secret | `POSTGRES_PASSWORD` | 你的 Neon 密码 |
 | Secret | `JWT_SECRET` | 至少 32 位随机密钥 |
+| Variable | `STORAGE_LOCAL_DIR` | `/tmp/yosoo-uploads`（或配置对象存储） |
 | Variable | `AI_MOCK_ENABLED` | `false` |
 | Variable | `AI_BASE_URL` | `https://api.deepseek.com` |
-| Secret | `AI_API_KEY` | 你的 DeepSeek API Key |
+| Secret | `AI_API_KEY` | 你的大模型 API Key |
 | Variable | `AI_CHAT_MODEL` | `deepseek-chat` |
 | Variable | `AI_EMBEDDING_PROVIDER` | `none` |
 
@@ -323,12 +358,7 @@ flowchart LR
      ]
    }
    ```
-2. 登录 [Vercel](https://vercel.com) 导入 Git 仓库：
-   * **Root Directory**：设置为 `frontend`
-   * **Framework Preset**：`Vite`
-   * **Build Command**：`npm run build`
-   * **Output Directory**：`dist`
-3. 点击 **Deploy**，约 30 秒后即可通过 Vercel 分配的 HTTPS 域名访问完整的 YoosooRAG 工作台！
+2. 登录 [Vercel](https://vercel.com) 导入 Git 仓库：`Root Directory` 设为 `frontend`，`Framework Preset` 选 `Vite`，点击 **Deploy** 即可上线。
 
 ---
 
@@ -337,7 +367,7 @@ flowchart LR
 | 评估维度 | 方案 A：阿里云 2C2G ECS | 方案 B：Vercel + Neon + HF Spaces |
 | :--- | :--- | :--- |
 | **月度成本** | 轻量/ECS 约 99 元/年 | **0 元/月** |
-| **国内访问延迟** | 极快（20~50ms，无需科学上网） | 依赖跨境网络（偶尔需代理） |
+| **国内访问延迟** | 极快（20~50ms） | 依赖跨境网络 |
 | **冷启动休眠** | 7×24 小时常驻，零冷启动 | HF Spaces 免费版 48 小时无访问会休眠（首次唤醒约 20s） |
-| **SSE 流式稳定性** | Nginx 原生直透，毫秒级逐字渲染 | Vercel Rewrite 对超长 SSE 连接存在 Serverless 超时限制（建议直连 HF 域名） |
-| **数据合规性** | 私有数据库，适合企业内网/答辩演示 | 第三方海外云托管，仅适合开源演示与非敏感测试数据 |
+| **SSE 流式稳定性** | Nginx 原生直透，毫秒级逐字渲染 | Vercel Rewrite 对超长 SSE 连接存在超时限制（建议直连 HF 域名） |
+| **文件持久化与合规性** | 私有库 + 挂载卷持久化，适合企业内网/答辩 | 临时磁盘不适合长期存附件，仅适合开源演示与非敏感测试数据 |

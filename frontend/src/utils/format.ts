@@ -97,3 +97,26 @@ export function securityLabel(s?: string): string {
   }
   return s ? map[s] || s : '-'
 }
+
+export function formatRelative(val?: string | null): string {
+  if (!val) return '-'
+  const t = new Date(val.replace(' ', 'T')).getTime()
+  if (Number.isNaN(t)) return val
+  const s = Math.max(0, Math.floor((Date.now() - t) / 1000))
+  if (s < 60) return `${s} 秒前`
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`
+  return `${Math.floor(s / 86400)} 天前`
+}
+
+export function formatNumber(val?: number | null): string {
+  return val === undefined || val === null ? '-' : val.toLocaleString('zh-CN')
+}
+
+export function formatDuration(ms?: number | null): string {
+  if (!ms || ms < 0) return '-'
+  const m = Math.floor(ms / 60000)
+  const d = Math.floor(m / 1440)
+  const h = Math.floor((m % 1440) / 60)
+  return d ? `${d} 天 ${h} 小时` : h ? `${h} 小时 ${m % 60} 分` : `${m} 分钟`
+}

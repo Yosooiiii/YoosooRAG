@@ -71,6 +71,7 @@ public class DocStudioService {
 
     @Transactional(rollbackFor = Exception.class)
     public AiDocDraft generateDraft(DraftGenerateRequest req, LoginUser user) {
+        long startMs = System.currentTimeMillis();
         String docType = normalizeDocType(req.getDocType());
         String requirements = req.getRequirements().trim();
         String title = resolveTitle(req.getTitle(), docType, requirements);
@@ -91,6 +92,7 @@ public class DocStudioService {
         draft.setCreatedAt(now);
         draft.setUpdatedAt(now);
         draftMapper.insert(draft);
+        ragChatService.logAiQuery(user, "DOC_DRAFT", title + " " + requirements, content, citations, startMs, "SUCCESS", null);
 
         auditLogService.record(user, "DOC_STUDIO", "AI_GENERATE", String.valueOf(draft.getId()),
                 String.format("AI 起草%s《%s》(命中制度 %d 条)", docTypeLabel(docType), title, citations.size()));
@@ -141,6 +143,7 @@ public class DocStudioService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> reviewCompliance(ComplianceReviewRequest req, LoginUser user) {
+        long startMs = System.currentTimeMillis();
         AiDocDraft draft = req.getDraftId() != null ? requireOwnedDraft(req.getDraftId(), user) : null;
         String rawContent = StringUtils.hasText(req.getContent()) ? req.getContent()
                 : (draft != null ? draft.getContent() : null);
@@ -150,6 +153,7 @@ public class DocStudioService {
         String content = rawContent.trim();
         List<RagCitation> citations = ragChatService.retrieveAuthorizedCitations(truncate(content, 300), user);
         String report = buildComplianceReport(content, citations);
+        ragChatService.logAiQuery(user, "DOC_REVIEW", truncate(content, 300), report, citations, startMs, "SUCCESS", null);
 
         if (draft != null) {
             draft.setComplianceReport(report);

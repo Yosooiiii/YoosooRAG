@@ -13,6 +13,10 @@ import DictAdminView from '@/views/DictAdminView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 import StorageFileView from '@/views/StorageFileView.vue'
 import AuditLogView from '@/views/AuditLogView.vue'
+import OnlineSessionView from '@/views/OnlineSessionView.vue'
+import LoginLogView from '@/views/LoginLogView.vue'
+import AiQueryLogView from '@/views/AiQueryLogView.vue'
+import ServerMonitorView from '@/views/ServerMonitorView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -34,6 +38,10 @@ const router = createRouter({
         { path: 'admin/dicts', name: 'DictAdmin', component: DictAdminView, meta: { title: '数据字典' } },
         { path: 'settings', name: 'Settings', component: SettingsView, meta: { title: '参数与 AI 配置' } },
         { path: 'admin/storage', name: 'StorageFile', component: StorageFileView, meta: { title: '存储与文件' } },
+        { path: 'monitor/online', name: 'OnlineSession', component: OnlineSessionView, meta: { title: '在线会话' } },
+        { path: 'monitor/login-logs', name: 'LoginLog', component: LoginLogView, meta: { title: '登录日志' } },
+        { path: 'monitor/ai-logs', name: 'AiQueryLog', component: AiQueryLogView, meta: { title: 'AI 提问审计' } },
+        { path: 'monitor/server', name: 'ServerMonitor', component: ServerMonitorView, meta: { title: '服务运行监控' } },
         { path: 'admin/audit', name: 'AuditLog', component: AuditLogView, meta: { title: '操作审计日志' } }
       ]
     }

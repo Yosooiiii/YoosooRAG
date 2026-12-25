@@ -15,6 +15,7 @@ import com.yosoo.rag.module.rag.entity.RagSession;
 import com.yosoo.rag.module.rag.mapper.RagMessageMapper;
 import com.yosoo.rag.module.rag.mapper.RagPromptTemplateMapper;
 import com.yosoo.rag.module.rag.mapper.RagSessionMapper;
+import com.yosoo.rag.module.monitor.service.AiQueryLogService;
 import com.yosoo.rag.module.rag.pipeline.HybridRetriever;
 import com.yosoo.rag.module.system.service.SysConfigService;
 import lombok.RequiredArgsConstructor;
@@ -63,6 +64,21 @@ public class RagChatService {
     private final YosooProperties properties;
     private final ObjectProvider<ChatClient.Builder> chatClientBuilderProvider;
     private final ObjectMapper objectMapper;
+    private final ObjectProvider<AiQueryLogService> aiQueryLogProvider;
+
+    public void logAiQuery(LoginUser user, String scene, String question, String answer,
+                           List<RagCitation> citations, long startMs, String status, String errorMsg) {
+        try {
+            AiQueryLogService svc = aiQueryLogProvider.getIfAvailable();
+            if (svc != null) {
+                int docs = citations == null ? 0 : (int) citations.stream().map(RagCitation::getDocId).distinct().count();
+                svc.record(user, scene, question, answer, docs, 0,
+                        System.currentTimeMillis() - startMs, status, errorMsg);
+            }
+        } catch (Exception ex) {
+            log.debug("AI query log skipped: {}", ex.getMessage());
+        }
+    }
 
     public List<RagCitation> retrieveAuthorizedCitations(String query, LoginUser user) {
         return retrieveAuthorizedCitations(query, user, null);
@@ -136,6 +152,19 @@ public class RagChatService {
                 .eq(RagMessage::getId, messageId)
                 .set(RagMessage::getFeedback, normalized));
         msg.setFeedback(normalized);
+        try {
+            RagMessage q = messageMapper.selectOne(new LambdaQueryWrapper<RagMessage>()
+                    .eq(RagMessage::getSessionId, msg.getSessionId())
+                    .eq(RagMessage::getRole, "user")
+                    .lt(RagMessage::getId, messageId)
+                    .orderByDesc(RagMessage::getId)
+                    .last("LIMIT 1"));
+            AiQueryLogService svc = aiQueryLogProvider.getIfAvailable();
+            if (q != null && svc != null) {
+                svc.syncFeedback(user.getUserId(), q.getContent(), normalized);
+            }
+        } catch (Exception ignored) {
+        }
         return toMessageVO(msg);
     }
 
@@ -284,6 +313,7 @@ public class RagChatService {
     }
 
     public RagChatResponse chat(RagChatRequest request, LoginUser user) {
+        long startMs = System.currentTimeMillis();
         RagSession session = resolveOrCreateSession(request, user);
         Long effectiveCategoryId = request.getCategoryId() != null ? request.getCategoryId() : session.getCategoryId();
 
@@ -310,12 +340,14 @@ public class RagChatService {
                         .content();
             } catch (Exception ex) {
                 log.error("DeepSeek 同步问答调用失败: {}", ex.getMessage(), ex);
+                logAiQuery(user, "RAG_CHAT", request.getQuestion(), null, citations, startMs, "FAIL", ex.getMessage());
                 throw new BusinessException(ErrorCode.INTERNAL_ERROR, "AI 大模型调用失败: " + ex.getMessage());
             }
         }
 
         saveMessage(session.getId(), "assistant", answer, toCitationsJson(citations));
         touchSession(session);
+        logAiQuery(user, "RAG_CHAT", request.getQuestion(), answer, citations, startMs, "SUCCESS", null);
 
         return RagChatResponse.builder()
                 .sessionId(session.getId())
@@ -327,6 +359,7 @@ public class RagChatService {
 
     public SseEmitter streamChat(RagChatRequest request, LoginUser user) {
         SseEmitter emitter = new SseEmitter(120_000L);
+        long startMs = System.currentTimeMillis();
         RagSession session = resolveOrCreateSession(request, user);
         Long effectiveCategoryId = request.getCategoryId() != null ? request.getCategoryId() : session.getCategoryId();
 
@@ -386,11 +419,13 @@ public class RagChatService {
 
                 saveMessage(session.getId(), "assistant", fullAnswer.toString(), toCitationsJson(citations));
                 touchSession(session);
+                logAiQuery(user, "RAG_CHAT", request.getQuestion(), fullAnswer.toString(), citations, startMs, "SUCCESS", null);
 
                 emitter.send(SseEmitter.event().name("done").data("[DONE]"));
                 emitter.complete();
             } catch (Exception ex) {
                 log.error("SSE 流式问答异常: {}", ex.getMessage(), ex);
+                logAiQuery(user, "RAG_CHAT", request.getQuestion(), fullAnswer.toString(), citations, startMs, "FAIL", ex.getMessage());
                 try {
                     emitter.send(SseEmitter.event()
                             .name("error")

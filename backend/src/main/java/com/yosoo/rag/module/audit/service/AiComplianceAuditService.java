@@ -40,6 +40,10 @@ public class AiComplianceAuditService {
     private final ObjectMapper objectMapper;
 
     public ComplianceAuditResult auditOrder(OaApprovalOrder order) {
+        return doAuditOrder(order, System.currentTimeMillis());
+    }
+
+    private ComplianceAuditResult doAuditOrder(OaApprovalOrder order, long startMs) {
         String bizType = normalizeBizType(order.getBizType());
         LoginUser auditPrincipal = LoginUser.builder()
                 .userId(order.getApplicantId())
@@ -58,11 +62,21 @@ public class AiComplianceAuditService {
         if (!properties.getAi().isMockEnabled()) {
             ComplianceAuditResult llmResult = callLlmAudit(bizType, order, citations, tier1Limit, tier2Limit, tier3Limit, largeThreshold);
             if (llmResult != null) {
+                logAudit(auditPrincipal, order, llmResult, citations, startMs);
                 return llmResult;
             }
         }
 
-        return executeRuleAudit(bizType, order, citations, tier1Limit, tier2Limit, tier3Limit, largeThreshold);
+        ComplianceAuditResult ruleResult = executeRuleAudit(bizType, order, citations, tier1Limit, tier2Limit, tier3Limit, largeThreshold);
+        logAudit(auditPrincipal, order, ruleResult, citations, startMs);
+        return ruleResult;
+    }
+
+    private void logAudit(LoginUser principal, OaApprovalOrder order, ComplianceAuditResult result,
+                          List<RagCitation> citations, long startMs) {
+        String question = order.getOrderNo() + " " + order.getTitle();
+        String preview = result != null ? "[" + result.getRiskLevel() + "] " + result.getSummary() : null;
+        ragChatService.logAiQuery(principal, "OA_AUDIT", question, preview, citations, startMs, "SUCCESS", null);
     }
 
     private ComplianceAuditResult callLlmAudit(String bizType,

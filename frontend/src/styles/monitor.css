@@ -1,0 +1,61 @@
+.mon-strip {
+  display: flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  background: var(--ys-bg-subtle);
+  margin-bottom: 16px;
+}
+.mon-kpi {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 12px 16px;
+  border-right: 1px solid var(--ys-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mon-kpi:last-child { border-right: 0; }
+.mon-kpi-label { font-size: 12px; color: var(--ys-ink-muted); }
+.mon-kpi-value { font-size: 20px; font-weight: 600; color: var(--ys-ink-primary); font-variant-numeric: tabular-nums; }
+.mon-kpi-value.danger { color: var(--ys-danger); }
+.mon-kpi-value.success { color: var(--ys-success); }
+.mon-kpi-sub { font-size: 11px; color: var(--ys-ink-muted); font-variant-numeric: tabular-nums; }
+
+.mon-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.mon-grid.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mon-panel { min-width: 0; }
+.mon-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ys-ink-primary);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mon-legend { display: inline-flex; gap: 12px; font-size: 11px; font-weight: 400; color: var(--ys-ink-muted); }
+.mon-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; }
+
+.mon-rank { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mon-rank li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: 12.5px; color: var(--ys-ink-secondary); }
+.mon-rank .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--ys-border); overflow: hidden; }
+.mon-rank .bar b { display: block; height: 100%; background: var(--ys-brand); }
+.mon-rank .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mon-rank .num { font-variant-numeric: tabular-nums; color: var(--ys-ink-primary); }
+.mon-toolbar,
+.filter-bar {
+  margin-bottom: 14px;
+}
+
+.mon-muted { font-size: 12px; color: var(--ys-ink-muted); }
+
+@media (max-width: 960px) {
+  .mon-grid, .mon-grid.even { grid-template-columns: 1fr; }
+}
