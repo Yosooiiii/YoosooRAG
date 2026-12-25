@@ -70,10 +70,40 @@
             会话 ({{ sessions.length }})
           </t-button>
           <h2 class="chat-head-title">{{ activeSessionTitle }}</h2>
+          <div v-if="agents.length > 0" class="agent-switcher">
+            <t-select
+              v-model="activeAgentId"
+              size="small"
+              class="agent-select"
+              placeholder="选择智能体"
+              @change="onAgentChange"
+            >
+              <template #prefixIcon>
+                <span
+                  class="agent-dot"
+                  :style="{ backgroundColor: activeAgent?.avatarColor || '#0052d9' }"
+                />
+              </template>
+              <t-option
+                v-for="a in agents"
+                :key="a.id"
+                :value="a.id"
+                :label="a.name"
+              >
+                <div class="agent-opt">
+                  <span class="agent-dot" :style="{ backgroundColor: a.avatarColor || '#0052d9' }" />
+                  <span class="agent-opt-name">{{ a.name }}</span>
+                  <t-tag v-if="a.isDefault" size="small" variant="light" theme="primary">默认</t-tag>
+                </div>
+              </t-option>
+            </t-select>
+            <t-tag v-if="activeAgent?.strictRagOnly" size="small" variant="light" theme="warning">严格溯源</t-tag>
+            <t-tag v-if="activeAgent?.enablePiiMask" size="small" variant="light" theme="success">PII脱敏</t-tag>
+          </div>
           <t-tag v-if="selectedCategoryId" size="small" variant="light" theme="primary">
             限定：{{ categoryName(selectedCategoryId) }}
           </t-tag>
-          <t-tag v-else size="small" variant="light">ACL 全授权制度库</t-tag>
+          <t-tag v-else-if="agents.length === 0" size="small" variant="light">ACL 全授权制度库</t-tag>
         </div>
 
         <div class="chat-head-right">
@@ -101,14 +131,19 @@
         <t-skeleton v-if="loadingMessages" animation="flashed" :row-col="[{ height: '64px' }, { height: '96px' }]" />
 
         <div v-else-if="messages.length === 0" class="chat-welcome">
-          <div class="ys-empty-icon"><ChatMessageIcon size="20px" /></div>
-          <h3 class="welcome-title">开始企业制度问答或对话发起审批</h3>
+          <div
+            class="ys-empty-icon"
+            :style="activeAgent?.avatarColor ? { backgroundColor: `${activeAgent.avatarColor}18`, color: activeAgent.avatarColor } : undefined"
+          >
+            <ChatMessageIcon size="20px" />
+          </div>
+          <h3 class="welcome-title">{{ activeAgent ? activeAgent.name : '开始企业制度问答或对话发起审批' }}</h3>
           <p class="welcome-desc">
-            每次回答均严格按您的部门与角色权限检索制度原文，可点击引用角标核验依据，或直接将需求识别为结构化 OA 审批单。
+            {{ activeWelcomeMessage }}
           </p>
           <div class="prompt-chips">
             <button
-              v-for="q in starterPrompts"
+              v-for="q in activeStarterPrompts"
               :key="q"
               type="button"
               class="prompt-chip"
@@ -432,8 +467,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { marked } from 'marked'
+import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   AddIcon,
@@ -455,6 +489,7 @@ import {
 import request, { API_BASE_URL, type ApiResult } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
 import type {
+  AiAgent,
   KbCategory,
   OaApprovalOrder,
   OaDraftExtractVO,
@@ -464,12 +499,14 @@ import type {
   RagSession
 } from '@/types/api'
 import { roleLabel, visibilityLabel } from '@/utils/format'
+import { renderSafeMarkdown } from '@/utils/markdown'
 
-marked.setOptions({ breaks: true, gfm: true })
-
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
+const agents = ref<AiAgent[]>([])
+const activeAgentId = ref<number | undefined>(undefined)
 const categories = ref<KbCategory[]>([])
 const sessions = ref<RagSession[]>([])
 const activeSessionId = ref<number | null>(null)
@@ -518,11 +555,34 @@ const draftForm = reactive({
 
 let abortController: AbortController | null = null
 
-const starterPrompts = [
+const defaultStarterPrompts = [
   '普通员工去北京和青岛出差的住宿费上限分别是多少？',
   '连续请假 4 天和病假 3 天分别需要哪些审批与证明？',
   '我上周去上海出差住了 3 晚，报销住宿费 2400 元，帮我发起报销审批'
 ]
+
+const activeAgent = computed(() => agents.value.find((a) => a.id === activeAgentId.value) || null)
+
+const activeWelcomeMessage = computed(
+  () =>
+    activeAgent.value?.welcomeMessage?.trim() ||
+    '每次回答均严格按您的部门与角色权限检索制度原文，可点击引用角标核验依据，或直接将需求识别为结构化 OA 审批单。'
+)
+
+const activeStarterPrompts = computed<string[]>(() => {
+  const raw = activeAgent.value?.starterPromptsJson
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((item) => String(item).trim()).filter(Boolean)
+      }
+    } catch {
+      // fallback to defaults
+    }
+  }
+  return defaultStarterPrompts
+})
 
 const activeSessionTitle = computed(() => {
   if (!activeSessionId.value) return '新制度对话'
@@ -534,7 +594,29 @@ function categoryName(id?: number) {
 }
 
 function renderMarkdown(text: string): string {
-  return String(marked.parse(text || ''))
+  return renderSafeMarkdown(text || '')
+}
+
+function onAgentChange() {
+  if (activeAgent.value) {
+    MessagePlugin.info(`已切换智能体：${activeAgent.value.name}`)
+  }
+}
+
+async function loadAgents() {
+  try {
+    const { data } = await request.get<ApiResult<AiAgent[]>>('/agents/available')
+    agents.value = data.data || []
+    const queryAgentId = route.query.agentId ? Number(route.query.agentId) : NaN
+    if (!Number.isNaN(queryAgentId) && agents.value.some((a) => a.id === queryAgentId)) {
+      activeAgentId.value = queryAgentId
+    } else {
+      const def = agents.value.find((a) => a.isDefault) || agents.value[0]
+      activeAgentId.value = def?.id
+    }
+  } catch {
+    agents.value = []
+  }
 }
 
 function scrollToBottom() {
@@ -762,7 +844,8 @@ async function sendStream() {
       body: JSON.stringify({
         question: q,
         sessionId: activeSessionId.value,
-        categoryId: selectedCategoryId.value || null
+        categoryId: selectedCategoryId.value || null,
+        agentId: activeAgentId.value ?? null
       }),
       signal: abortController.signal
     })
@@ -935,8 +1018,9 @@ async function submitDraftOrder() {
 }
 
 onMounted(async () => {
-  await loadCategories()
-  await loadSessions(true)
+  await Promise.all([loadCategories(), loadAgents()])
+  const hasAgentQuery = Boolean(route.query.agentId)
+  await loadSessions(!hasAgentQuery)
 })
 
 onBeforeUnmount(stopStream)
@@ -1061,6 +1145,40 @@ onBeforeUnmount(stopStream)
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex-wrap: wrap;
+}
+
+.agent-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.agent-select {
+  width: 196px;
+}
+
+.agent-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.agent-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.agent-opt-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-head-right {

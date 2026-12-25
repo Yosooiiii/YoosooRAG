@@ -6,6 +6,7 @@ export interface ApiResult<T> {
   message: string
   data: T
   timestamp: number
+  traceId?: string
 }
 
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
@@ -30,7 +31,9 @@ request.interceptors.response.use(
     }
     const res = response.data as ApiResult<unknown>
     if (res && typeof res.code === 'number' && res.code !== 200) {
-      MessagePlugin.error(res.message || '请求失败')
+      const baseMsg = res.message || '请求失败'
+      const msg = res.traceId ? `${baseMsg} (TraceId: ${res.traceId})` : baseMsg
+      MessagePlugin.error(msg)
       if (res.code === 401) {
         localStorage.removeItem('yosoo_token')
         localStorage.removeItem('yosoo_user')
@@ -38,13 +41,15 @@ request.interceptors.response.use(
           window.location.href = '/login'
         }
       }
-      return Promise.reject(new Error(res.message || '请求失败'))
+      return Promise.reject(new Error(baseMsg))
     }
     return response
   },
   (error) => {
     const status = error?.response?.status
-    const msg = error?.response?.data?.message || error.message || '网络异常，请检查服务连接'
+    const errData = error?.response?.data
+    const baseMsg = errData?.message || error.message || '网络异常，请检查服务连接'
+    const msg = errData?.traceId ? `${baseMsg} (TraceId: ${errData.traceId})` : baseMsg
     MessagePlugin.error(msg)
     if (status === 401) {
       localStorage.removeItem('yosoo_token')

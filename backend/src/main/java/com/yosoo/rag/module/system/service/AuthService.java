@@ -227,12 +227,24 @@ public class AuthService {
         if (!passwordEncoder.matches(request.getOldPassword(), user.getPasswordHash())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "原密码不正确");
         }
+        validatePasswordComplexity(request.getNewPassword());
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setUpdatedAt(LocalDateTime.now());
         userMapper.updateById(user);
 
         onlineSessionService.revokeOtherSessions(user.getId(), currentUser.getTokenId());
         auditLogService.record(currentUser, "SYSTEM", "CHANGE_PASSWORD", String.valueOf(user.getId()), "修改个人密码");
+    }
+
+    private void validatePasswordComplexity(String password) {
+        if (!"true".equalsIgnoreCase(configService.getString("security.password_require_complex", "false"))) {
+            return;
+        }
+        boolean hasLetter = password != null && password.matches(".*[A-Za-z].*");
+        boolean hasDigit = password != null && password.matches(".*\\d.*");
+        if (password == null || password.length() < 8 || !hasLetter || !hasDigit) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "密码须不少于8位且同时包含字母和数字");
+        }
     }
 
     public List<SysDept> listDepts() {

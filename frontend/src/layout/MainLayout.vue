@@ -64,6 +64,10 @@
             <template #icon><CatalogIcon /></template>
             数据字典
           </t-menu-item>
+          <t-menu-item value="/admin/agents">
+            <template #icon><CpuIcon /></template>
+            智能体配置
+          </t-menu-item>
           <t-menu-item value="/settings">
             <template #icon><AdjustmentIcon /></template>
             参数与 AI 配置
@@ -322,6 +326,7 @@ import {
   CatalogIcon,
   ChatMessageIcon,
   CheckDoubleIcon,
+  CpuIcon,
   DashboardIcon,
   FileEditIcon,
   ForkIcon,
@@ -399,6 +404,7 @@ const allCommands: CommandItem[] = [
   { id: 'nav-roles', group: '系统管理', label: '角色权限', desc: 'RBAC 角色维护、数据范围与菜单授权', keywords: 'juese quanxian role rbac menu permission', action: () => router.push('/admin/roles') },
   { id: 'nav-menus', group: '系统管理', label: '菜单管理', desc: '目录、路由菜单与按钮权限标识树', keywords: 'caidan quanxian menu tree button perms', action: () => router.push('/admin/menus') },
   { id: 'nav-dicts', group: '系统管理', label: '数据字典', desc: '全局业务字典类型与标签样式维护', keywords: 'zidian shuju dict type data tag', action: () => router.push('/admin/dicts') },
+  { id: 'nav-agents', group: '系统管理', label: '智能体配置', desc: '自定义企业 AI 智能体、模型参数、RAG 溯源与开场白', keywords: 'zhinengti agent ai copilot prompt rag model', action: () => router.push('/admin/agents') },
   { id: 'nav-set', group: '系统管理', label: '参数与 AI 配置', desc: '安全、存储、RAG 参数、模型提示词与合规阈值', keywords: 'peizhi settings config security rag ai policy', action: () => router.push('/settings') },
   { id: 'nav-storage', group: '系统管理', label: '存储与文件', desc: '本地/MinIO/OSS/COS 存储引擎与文件台账', keywords: 'cunchu wenjian storage minio oss cos file upload', action: () => router.push('/admin/storage') },
   { id: 'nav-online', group: '系统监控', label: '在线会话', desc: '在线用户与强制下线', keywords: 'zaixian huihua online session kick', action: () => router.push('/monitor/online') },

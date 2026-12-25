@@ -11,4 +11,5 @@ public class RagChatRequest {
 
     private Long sessionId;
     private Long categoryId;
+    private Long agentId;
 }

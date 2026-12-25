@@ -8,6 +8,9 @@ import com.yosoo.rag.common.api.ErrorCode;
 import com.yosoo.rag.common.config.YosooProperties;
 import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
+import com.yosoo.rag.common.util.MaskingUtil;
+import com.yosoo.rag.module.agent.entity.AiAgent;
+import com.yosoo.rag.module.agent.service.AiAgentService;
 import com.yosoo.rag.module.rag.dto.*;
 import com.yosoo.rag.module.rag.entity.RagMessage;
 import com.yosoo.rag.module.rag.entity.RagPromptTemplate;
@@ -24,6 +27,8 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -48,6 +53,8 @@ public class RagChatService {
 
     private static final String DEFAULT_SYSTEM_PROMPT =
             "你是 YoosooRAG 企业制度与流程助手。严格依据参考资料回答，禁止编造公司未规定的条款，回答末尾注明引用制度标题。";
+    private static final String STRICT_RAG_REFUSAL =
+            "当前智能体已开启严格制度溯源模式，在您的权限与绑定知识库范围内未检索到相关条款，为避免编造请补充关键词或联系相关部门核实。";
     private static final int MEMORY_WINDOW = 6;
     private static final List<String> KNOWN_CITIES = List.of(
             "北京", "上海", "深圳", "广州", "青岛", "济南", "杭州", "南京",
@@ -65,14 +72,23 @@ public class RagChatService {
     private final ObjectProvider<ChatClient.Builder> chatClientBuilderProvider;
     private final ObjectMapper objectMapper;
     private final ObjectProvider<AiQueryLogService> aiQueryLogProvider;
+    private final ObjectProvider<AiAgentService> aiAgentServiceProvider;
 
     public void logAiQuery(LoginUser user, String scene, String question, String answer,
                            List<RagCitation> citations, long startMs, String status, String errorMsg) {
+        logAiQueryWithUsage(user, scene, question, answer, citations, null, null, null, startMs, status, errorMsg);
+    }
+
+    public void logAiQueryWithUsage(LoginUser user, String scene, String question, String answer,
+                                    List<RagCitation> citations,
+                                    Integer realPromptTokens, Integer realCompletionTokens, Integer realTotalTokens,
+                                    long startMs, String status, String errorMsg) {
         try {
             AiQueryLogService svc = aiQueryLogProvider.getIfAvailable();
             if (svc != null) {
                 int docs = citations == null ? 0 : (int) citations.stream().map(RagCitation::getDocId).distinct().count();
-                svc.record(user, scene, question, answer, docs, 0,
+                svc.recordWithUsage(user, scene, question, answer, docs, 0,
+                        realPromptTokens, realCompletionTokens, realTotalTokens,
                         System.currentTimeMillis() - startMs, status, errorMsg);
             }
         } catch (Exception ex) {
@@ -314,30 +330,47 @@ public class RagChatService {
 
     public RagChatResponse chat(RagChatRequest request, LoginUser user) {
         long startMs = System.currentTimeMillis();
+        checkDailyQuota(user);
+
         RagSession session = resolveOrCreateSession(request, user);
-        Long effectiveCategoryId = request.getCategoryId() != null ? request.getCategoryId() : session.getCategoryId();
+        AgentExecConfig cfg = resolveAgentConfig(request, session, user);
 
         List<Message> history = loadRecentHistory(session.getId());
         saveMessage(session.getId(), "user", request.getQuestion(), null);
 
-        List<RagCitation> citations = retrieveAuthorizedCitations(request.getQuestion(), user, effectiveCategoryId);
+        List<RagCitation> citations = cfg.enableRag()
+                ? hybridRetriever.retrieve(request.getQuestion(), user, cfg.categoryIds(), cfg.topK(), cfg.similarityThreshold())
+                : List.of();
         boolean mock = properties.getAi().isMockEnabled();
         String answer;
+        Integer promptTokens = null;
+        Integer completionTokens = null;
+        Integer totalTokens = null;
 
-        if (mock) {
+        if (cfg.enableRag() && cfg.strictRagOnly() && citations.isEmpty()) {
+            answer = STRICT_RAG_REFUSAL;
+        } else if (mock) {
             answer = buildMockAnswer(request.getQuestion(), citations, user);
         } else {
             try {
-                String systemPrompt = sysConfigService.getString("ai.system_prompt", DEFAULT_SYSTEM_PROMPT);
-                double temperature = sysConfigService.getDouble("ai.temperature", 0.2);
+                String llmQuestion = maskQuestionIfNeeded(request.getQuestion(), cfg.enablePiiMask());
                 ChatClient chatClient = chatClientBuilderProvider.getObject().build();
-                answer = chatClient.prompt()
-                        .system(systemPrompt)
-                        .options(ChatOptions.builder().temperature(temperature).build())
+                ChatResponse chatResponse = chatClient.prompt()
+                        .system(cfg.systemPrompt())
+                        .options(buildChatOptions(cfg))
                         .messages(history)
-                        .user(buildUserPrompt(request.getQuestion(), citations))
+                        .user(buildUserPrompt(llmQuestion, citations))
                         .call()
-                        .content();
+                        .chatResponse();
+                answer = (chatResponse != null && chatResponse.getResult() != null && chatResponse.getResult().getOutput() != null)
+                        ? chatResponse.getResult().getOutput().getText()
+                        : "";
+                if (chatResponse != null && chatResponse.getMetadata() != null && chatResponse.getMetadata().getUsage() != null) {
+                    Usage usage = chatResponse.getMetadata().getUsage();
+                    promptTokens = usage.getPromptTokens();
+                    completionTokens = usage.getCompletionTokens();
+                    totalTokens = usage.getTotalTokens();
+                }
             } catch (Exception ex) {
                 log.error("DeepSeek 同步问答调用失败: {}", ex.getMessage(), ex);
                 logAiQuery(user, "RAG_CHAT", request.getQuestion(), null, citations, startMs, "FAIL", ex.getMessage());
@@ -347,7 +380,9 @@ public class RagChatService {
 
         saveMessage(session.getId(), "assistant", answer, toCitationsJson(citations));
         touchSession(session);
-        logAiQuery(user, "RAG_CHAT", request.getQuestion(), answer, citations, startMs, "SUCCESS", null);
+        incrementAgentUsage(cfg.agent());
+        logAiQueryWithUsage(user, "RAG_CHAT", request.getQuestion(), answer, citations,
+                promptTokens, completionTokens, totalTokens, startMs, "SUCCESS", null);
 
         return RagChatResponse.builder()
                 .sessionId(session.getId())
@@ -358,18 +393,21 @@ public class RagChatService {
     }
 
     public SseEmitter streamChat(RagChatRequest request, LoginUser user) {
+        checkDailyQuota(user);
+
         SseEmitter emitter = new SseEmitter(120_000L);
         long startMs = System.currentTimeMillis();
         RagSession session = resolveOrCreateSession(request, user);
-        Long effectiveCategoryId = request.getCategoryId() != null ? request.getCategoryId() : session.getCategoryId();
+        AgentExecConfig cfg = resolveAgentConfig(request, session, user);
 
         List<Message> history = loadRecentHistory(session.getId());
         saveMessage(session.getId(), "user", request.getQuestion(), null);
 
-        List<RagCitation> citations = retrieveAuthorizedCitations(request.getQuestion(), user, effectiveCategoryId);
+        List<RagCitation> citations = cfg.enableRag()
+                ? hybridRetriever.retrieve(request.getQuestion(), user, cfg.categoryIds(), cfg.topK(), cfg.similarityThreshold())
+                : List.of();
         boolean mock = properties.getAi().isMockEnabled();
-        String systemPrompt = sysConfigService.getString("ai.system_prompt", DEFAULT_SYSTEM_PROMPT);
-        double temperature = sysConfigService.getDouble("ai.temperature", 0.2);
+        String llmQuestion = maskQuestionIfNeeded(request.getQuestion(), cfg.enablePiiMask());
 
         CompletableFuture.runAsync(() -> {
             StringBuilder fullAnswer = new StringBuilder();
@@ -382,7 +420,12 @@ public class RagChatService {
                         .name("citations")
                         .data(objectMapper.writeValueAsString(citations)));
 
-                if (mock) {
+                if (cfg.enableRag() && cfg.strictRagOnly() && citations.isEmpty()) {
+                    fullAnswer.append(STRICT_RAG_REFUSAL);
+                    emitter.send(SseEmitter.event()
+                            .name("message")
+                            .data(objectMapper.writeValueAsString(Map.of("token", STRICT_RAG_REFUSAL))));
+                } else if (mock) {
                     String mockText = buildMockAnswer(request.getQuestion(), citations, user);
                     for (int i = 0; i < mockText.length(); i += 6) {
                         String token = mockText.substring(i, Math.min(i + 6, mockText.length()));
@@ -395,10 +438,10 @@ public class RagChatService {
                 } else {
                     ChatClient chatClient = chatClientBuilderProvider.getObject().build();
                     chatClient.prompt()
-                            .system(systemPrompt)
-                            .options(ChatOptions.builder().temperature(temperature).build())
+                            .system(cfg.systemPrompt())
+                            .options(buildChatOptions(cfg))
                             .messages(history)
-                            .user(buildUserPrompt(request.getQuestion(), citations))
+                            .user(buildUserPrompt(llmQuestion, citations))
                             .stream()
                             .content()
                             .toStream()
@@ -419,6 +462,7 @@ public class RagChatService {
 
                 saveMessage(session.getId(), "assistant", fullAnswer.toString(), toCitationsJson(citations));
                 touchSession(session);
+                incrementAgentUsage(cfg.agent());
                 logAiQuery(user, "RAG_CHAT", request.getQuestion(), fullAnswer.toString(), citations, startMs, "SUCCESS", null);
 
                 emitter.send(SseEmitter.event().name("done").data("[DONE]"));
@@ -437,6 +481,97 @@ public class RagChatService {
             }
         });
         return emitter;
+    }
+
+    private void checkDailyQuota(LoginUser user) {
+        AiQueryLogService logSvc = aiQueryLogProvider.getIfAvailable();
+        if (logSvc != null) {
+            logSvc.checkDailyQuota(user);
+        }
+    }
+
+    private AgentExecConfig resolveAgentConfig(RagChatRequest request, RagSession session, LoginUser user) {
+        AiAgentService agentSvc = aiAgentServiceProvider.getIfAvailable();
+        AiAgent agent = agentSvc != null ? agentSvc.resolveAgent(request.getAgentId(), user) : null;
+
+        String systemPrompt = (agent != null && StringUtils.hasText(agent.getSystemPrompt()))
+                ? agent.getSystemPrompt()
+                : sysConfigService.getString("ai.system_prompt", DEFAULT_SYSTEM_PROMPT);
+        String modelName = (agent != null && StringUtils.hasText(agent.getModelName())) ? agent.getModelName() : null;
+        double temperature = (agent != null && agent.getTemperature() != null)
+                ? agent.getTemperature()
+                : sysConfigService.getDouble("ai.temperature", 0.2);
+        Integer maxTokens = (agent != null && agent.getMaxTokens() != null && agent.getMaxTokens() > 0)
+                ? agent.getMaxTokens() : null;
+        Integer topK = (agent != null && agent.getTopK() != null && agent.getTopK() > 0)
+                ? agent.getTopK() : null;
+        Double similarityThreshold = (agent != null && agent.getSimilarityThreshold() != null)
+                ? agent.getSimilarityThreshold() : null;
+        boolean enableRag = agent == null || !Boolean.FALSE.equals(agent.getEnableRag());
+        boolean strictRagOnly = agent != null && Boolean.TRUE.equals(agent.getStrictRagOnly());
+        boolean enablePiiMask = agent == null || !Boolean.FALSE.equals(agent.getEnablePiiMask());
+
+        Set<Long> categoryIds;
+        if (request.getCategoryId() != null) {
+            categoryIds = Set.of(request.getCategoryId());
+        } else if (agent != null && agentSvc != null) {
+            categoryIds = agentSvc.parseCategoryIds(agent.getCategoryIds());
+        } else if (session.getCategoryId() != null) {
+            categoryIds = Set.of(session.getCategoryId());
+        } else {
+            categoryIds = Set.of();
+        }
+
+        return new AgentExecConfig(agent, systemPrompt, modelName, temperature, maxTokens,
+                topK, similarityThreshold, enableRag, strictRagOnly, enablePiiMask, categoryIds);
+    }
+
+    private ChatOptions buildChatOptions(AgentExecConfig cfg) {
+        ChatOptions.Builder builder = ChatOptions.builder().temperature(cfg.temperature());
+        if (StringUtils.hasText(cfg.modelName())) {
+            builder.model(cfg.modelName());
+        }
+        if (cfg.maxTokens() != null && cfg.maxTokens() > 0) {
+            builder.maxTokens(cfg.maxTokens());
+        }
+        return builder.build();
+    }
+
+    private String maskQuestionIfNeeded(String question, boolean agentPiiMask) {
+        if (!agentPiiMask) {
+            return question;
+        }
+        boolean globalEnabled = "true".equalsIgnoreCase(sysConfigService.getString("security.pii_mask_enabled", "true"));
+        return globalEnabled ? MaskingUtil.maskPii(question) : question;
+    }
+
+    private void incrementAgentUsage(AiAgent agent) {
+        if (agent == null || agent.getId() == null) {
+            return;
+        }
+        try {
+            AiAgentService agentSvc = aiAgentServiceProvider.getIfAvailable();
+            if (agentSvc != null) {
+                agentSvc.incrementUsage(agent.getId());
+            }
+        } catch (Exception ex) {
+            log.debug("Agent usage increment skipped: {}", ex.getMessage());
+        }
+    }
+
+    private record AgentExecConfig(
+            AiAgent agent,
+            String systemPrompt,
+            String modelName,
+            double temperature,
+            Integer maxTokens,
+            Integer topK,
+            Double similarityThreshold,
+            boolean enableRag,
+            boolean strictRagOnly,
+            boolean enablePiiMask,
+            Set<Long> categoryIds
+    ) {
     }
 
     public OaDraftExtractVO extractOaDraft(String prompt, LoginUser user) {

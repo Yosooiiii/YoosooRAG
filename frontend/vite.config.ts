@@ -17,5 +17,17 @@ export default defineConfig({
         changeOrigin: true
       }
     }
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          tdesign: ['tdesign-vue-next'],
+          'tdesign-icons': ['tdesign-icons-vue-next'],
+          'vue-vendor': ['vue', 'vue-router', 'pinia', 'axios'],
+          markdown: ['marked', 'dompurify']
+        }
+      }
+    }
   }
 })

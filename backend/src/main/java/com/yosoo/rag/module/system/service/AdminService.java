@@ -151,6 +151,7 @@ public class AdminService {
 
         LocalDateTime now = LocalDateTime.now();
         String rawPassword = StringUtils.hasText(req.getPassword()) ? req.getPassword() : "123456";
+        validatePasswordComplexity(rawPassword);
         SysUser user = new SysUser();
         user.setUsername(username);
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
@@ -767,6 +768,17 @@ public class AdminService {
         }
         dictDataMapper.deleteById(id);
         evictDictCache();
+    }
+
+    private void validatePasswordComplexity(String password) {
+        if (!"true".equalsIgnoreCase(configService.getString("security.password_require_complex", "false"))) {
+            return;
+        }
+        boolean hasLetter = password != null && password.matches(".*[A-Za-z].*");
+        boolean hasDigit = password != null && password.matches(".*\\d.*");
+        if (password == null || password.length() < 8 || !hasLetter || !hasDigit) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "密码须不少于8位且同时包含字母和数字");
+        }
     }
 
     private void evictDictCache() {

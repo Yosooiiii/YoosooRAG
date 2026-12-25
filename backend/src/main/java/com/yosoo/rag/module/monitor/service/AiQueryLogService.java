@@ -3,14 +3,18 @@ package com.yosoo.rag.module.monitor.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yosoo.rag.common.api.ErrorCode;
 import com.yosoo.rag.common.api.PageResult;
+import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.common.security.SecurityContextHelper;
 import com.yosoo.rag.common.trace.TraceIdFilter;
 import com.yosoo.rag.module.monitor.entity.AiQueryLog;
 import com.yosoo.rag.module.monitor.mapper.AiQueryLogMapper;
+import com.yosoo.rag.module.system.service.SysConfigService;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -33,20 +37,56 @@ public class AiQueryLogService {
     private final AiQueryLogMapper mapper;
     private final JdbcTemplate jdbc;
     private final Executor executor;
+    private final SysConfigService sysConfigService;
 
     public AiQueryLogService(AiQueryLogMapper mapper, JdbcTemplate jdbc,
                              @Qualifier("auditLogExecutor") Executor executor) {
+        this(mapper, jdbc, executor, null);
+    }
+
+    @Autowired
+    public AiQueryLogService(AiQueryLogMapper mapper, JdbcTemplate jdbc,
+                             @Qualifier("auditLogExecutor") Executor executor,
+                             SysConfigService sysConfigService) {
         this.mapper = mapper;
         this.jdbc = jdbc;
         this.executor = executor;
+        this.sysConfigService = sysConfigService;
+    }
+
+    public void checkDailyQuota(LoginUser user) {
+        if (user == null || user.isAdmin()) {
+            return;
+        }
+        int quota = sysConfigService != null ? sysConfigService.getInt("security.daily_token_quota", 100000) : 100000;
+        if (quota <= 0) {
+            return;
+        }
+        Long used = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(total_tokens), 0) FROM ai_query_log WHERE user_id = ? AND CAST(created_at AS DATE) = CURRENT_DATE",
+                Long.class, user.getUserId());
+        long usedTokens = used != null ? used : 0L;
+        if (usedTokens >= quota) {
+            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,
+                    "您今日 AI Token 配额已用尽 (" + usedTokens + "/" + quota + ")，请联系管理员调整配额");
+        }
     }
 
     public void record(LoginUser user, String scene, String question, String answerPreview,
                        int matchedDocCount, int aclFilteredCount, long costMs, String status, String errorMsg) {
+        recordWithUsage(user, scene, question, answerPreview, matchedDocCount, aclFilteredCount,
+                null, null, null, costMs, status, errorMsg);
+    }
+
+    public void recordWithUsage(LoginUser user, String scene, String question, String answerPreview,
+                                int matchedDocCount, int aclFilteredCount,
+                                Integer realPromptTokens, Integer realCompletionTokens, Integer realTotalTokens,
+                                long costMs, String status, String errorMsg) {
         String traceId = MDC.get(TraceIdFilter.MDC_KEY);
         try {
             executor.execute(() -> persist(traceId, user, scene, question, answerPreview,
-                    matchedDocCount, aclFilteredCount, costMs, status, errorMsg));
+                    matchedDocCount, aclFilteredCount, realPromptTokens, realCompletionTokens, realTotalTokens,
+                    costMs, status, errorMsg));
         } catch (Exception ex) {
             log.debug("AI 查询日志提交失败: {}", ex.getMessage());
         }
@@ -54,6 +94,13 @@ public class AiQueryLogService {
 
     void persist(String traceId, LoginUser user, String scene, String question, String answer,
                  int matched, int aclFiltered, long costMs, String status, String errorMsg) {
+        persist(traceId, user, scene, question, answer, matched, aclFiltered, null, null, null, costMs, status, errorMsg);
+    }
+
+    void persist(String traceId, LoginUser user, String scene, String question, String answer,
+                 int matched, int aclFiltered,
+                 Integer realPromptTokens, Integer realCompletionTokens, Integer realTotalTokens,
+                 long costMs, String status, String errorMsg) {
         try {
             AiQueryLog row = new AiQueryLog();
             row.setTraceId(traceId);
@@ -68,11 +115,18 @@ public class AiQueryLogService {
             row.setAnswerPreview(truncate(answer, PREVIEW_MAX));
             row.setMatchedDocCount(matched);
             row.setAclFilteredCount(aclFiltered);
-            int prompt = estimateTokens(question) + matched * CONTEXT_TOKENS_PER_DOC;
-            int completion = estimateTokens(answer);
+            int prompt = (realPromptTokens != null && realPromptTokens > 0)
+                    ? realPromptTokens
+                    : estimateTokens(question) + matched * CONTEXT_TOKENS_PER_DOC;
+            int completion = (realCompletionTokens != null && realCompletionTokens > 0)
+                    ? realCompletionTokens
+                    : estimateTokens(answer);
+            int total = (realTotalTokens != null && realTotalTokens > 0)
+                    ? realTotalTokens
+                    : (prompt + completion);
             row.setPromptTokens(prompt);
             row.setCompletionTokens(completion);
-            row.setTotalTokens(prompt + completion);
+            row.setTotalTokens(total);
             row.setCostMs(costMs);
             row.setStatus(StringUtils.hasText(status) ? status : "SUCCESS");
             row.setErrorMsg(truncate(errorMsg, PREVIEW_MAX));

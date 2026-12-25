@@ -249,7 +249,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { marked } from 'marked'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   AddIcon,
@@ -264,8 +263,7 @@ import {
 import request, { type ApiResult } from '@/api/request'
 import type { AiDocDraft, DocComplianceReviewVO, KbCategory, KnowledgeDoc, RagCitation } from '@/types/api'
 import { docTypeLabel, formatDateTime } from '@/utils/format'
-
-marked.setOptions({ breaks: true, gfm: true })
+import { renderSafeMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
 
@@ -308,8 +306,8 @@ const publishForm = reactive<{
   securityLvl: 'INTERNAL'
 })
 
-const renderedPreview = computed(() => String(marked.parse(editor.content || '')))
-const renderedReview = computed(() => String(marked.parse(lastReviewReport.value || '')))
+const renderedPreview = computed(() => renderSafeMarkdown(editor.content || ''))
+const renderedReview = computed(() => renderSafeMarkdown(lastReviewReport.value || ''))
 
 async function loadCategories() {
   const { data } = await request.get<ApiResult<KbCategory[]>>('/rag/categories')

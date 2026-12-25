@@ -53,14 +53,21 @@ public class HybridRetriever {
     private final ObjectProvider<VectorStore> vectorStoreProvider;
 
     public List<RagCitation> retrieve(String query, LoginUser user, Long categoryId) {
+        return retrieve(query, user, categoryId != null ? Set.of(categoryId) : Set.of(), null, null);
+    }
+
+    public List<RagCitation> retrieve(String query, LoginUser user, Set<Long> categoryIds,
+                                      Integer topKOverride, Double minScoreOverride) {
         if (!StringUtils.hasText(query)) {
             return List.of();
         }
-        int topK = Math.max(1, sysConfigService.getInt("rag.top_k", properties.getAi().getTopK()));
+        int topK = (topKOverride != null && topKOverride > 0)
+                ? Math.min(topKOverride, 20)
+                : Math.max(1, sysConfigService.getInt("rag.top_k", properties.getAi().getTopK()));
 
         LambdaQueryWrapper<KbChunk> wrapper = new LambdaQueryWrapper<>();
-        if (categoryId != null) {
-            wrapper.eq(KbChunk::getCategoryId, categoryId);
+        if (categoryIds != null && !categoryIds.isEmpty()) {
+            wrapper.in(KbChunk::getCategoryId, categoryIds);
         }
         List<KbChunk> rawChunks = chunkMapper.selectList(wrapper);
         if (rawChunks.isEmpty()) {
@@ -78,11 +85,14 @@ public class HybridRetriever {
             return List.of();
         }
 
+        Long singleCategoryId = (categoryIds != null && categoryIds.size() == 1)
+                ? categoryIds.iterator().next()
+                : null;
         List<ScoredChunk> bm25Ranked = rankWithBm25(query, accessibleChunks, docMap);
-        List<Long> vectorRankedIds = queryVectorStore(query, user, categoryId, topK * 2, accessibleChunks);
+        List<Long> vectorRankedIds = queryVectorStore(query, user, singleCategoryId, topK * 2, accessibleChunks, minScoreOverride);
 
         if (vectorRankedIds.isEmpty()) {
-            return buildNormalizedCitations(bm25Ranked, docMap, topK, false);
+            return buildNormalizedCitations(bm25Ranked, docMap, topK, false, minScoreOverride);
         }
 
         Map<Long, KbChunk> chunkById = accessibleChunks.stream()
@@ -105,7 +115,7 @@ public class HybridRetriever {
                 .sorted(Comparator.comparingDouble(ScoredChunk::score).reversed())
                 .toList();
 
-        return buildNormalizedCitations(fused, docMap, topK, true);
+        return buildNormalizedCitations(fused, docMap, topK, true, minScoreOverride);
     }
 
     public RagDebugSearchVO debugRetrieve(RagDebugSearchRequest req, LoginUser caller) {
@@ -289,6 +299,11 @@ public class HybridRetriever {
 
     private List<Long> queryVectorStore(String query, LoginUser user, Long categoryId,
                                         int topK, List<KbChunk> accessibleChunks) {
+        return queryVectorStore(query, user, categoryId, topK, accessibleChunks, null);
+    }
+
+    private List<Long> queryVectorStore(String query, LoginUser user, Long categoryId,
+                                        int topK, List<KbChunk> accessibleChunks, Double minScoreOverride) {
         if (properties.getAi().isMockEnabled()) {
             return List.of();
         }
@@ -297,11 +312,14 @@ public class HybridRetriever {
             return List.of();
         }
         try {
+            double threshold = (minScoreOverride != null && minScoreOverride >= 0)
+                    ? minScoreOverride
+                    : properties.getAi().getSimilarityThreshold();
             Filter.Expression filter = aclFilterBuilder.buildVectorFilter(user, categoryId);
             SearchRequest.Builder reqBuilder = SearchRequest.builder()
                     .query(query)
                     .topK(topK)
-                    .similarityThreshold(properties.getAi().getSimilarityThreshold());
+                    .similarityThreshold(threshold);
             if (filter != null) {
                 reqBuilder.filterExpression(filter);
             }
@@ -335,7 +353,7 @@ public class HybridRetriever {
     }
 
     private List<RagCitation> buildNormalizedCitations(List<ScoredChunk> ranked, Map<Long, KnowledgeDoc> docMap,
-                                                       int topK, boolean isRrf) {
+                                                       int topK, boolean isRrf, Double minScoreOverride) {
         if (ranked.isEmpty()) {
             return List.of();
         }
@@ -350,13 +368,17 @@ public class HybridRetriever {
             if (doc == null) {
                 continue;
             }
+            double score = normalizeScore(sc.score(), maxScore, isRrf);
+            if (minScoreOverride != null && minScoreOverride > 0 && score < minScoreOverride) {
+                continue;
+            }
             results.add(RagCitation.builder()
                     .docId(doc.getId())
                     .chunkId(chunk.getId())
                     .title(doc.getTitle())
                     .visibility(doc.getVisibility())
                     .snippet(chunk.getContent())
-                    .score(normalizeScore(sc.score(), maxScore, isRrf))
+                    .score(score)
                     .build());
         }
         return results;

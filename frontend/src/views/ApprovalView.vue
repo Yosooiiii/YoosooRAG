@@ -289,11 +289,26 @@
 
     <t-drawer
       v-model:visible="detailVisible"
-      :header="activeOrder ? `${activeOrder.orderNo} · ${activeOrder.title}` : '审批单详情'"
       size="620px"
       :close-btn="true"
       :footer="false"
     >
+      <template #header>
+        <div class="detail-drawer-head">
+          <span class="detail-drawer-title">
+            {{ activeOrder ? `${activeOrder.orderNo} · ${activeOrder.title}` : '审批单详情' }}
+          </span>
+          <t-button
+            v-if="activeOrder"
+            size="small"
+            variant="outline"
+            @click="printApprovalArchive"
+          >
+            <template #icon><PrintIcon /></template>
+            打印归档
+          </t-button>
+        </div>
+      </template>
       <div v-if="activeOrder" class="detail-stack">
         <div class="detail-meta-grid">
           <div class="meta-item">
@@ -477,6 +492,7 @@ import {
   CloseCircleIcon,
   DownloadIcon,
   ForkIcon,
+  PrintIcon,
   RefreshIcon,
   RollbackIcon,
   SearchIcon,
@@ -824,6 +840,134 @@ async function withdrawOrder() {
   }
 }
 
+function escapeHtml(val?: string | number | null): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function printApprovalArchive() {
+  if (!activeOrder.value) return
+  const o = activeOrder.value
+  const win = window.open('', '_blank', 'width=860,height=920')
+  if (!win) {
+    MessagePlugin.warning('浏览器拦截了打印窗口，请允许弹窗后重试')
+    return
+  }
+
+  const extraRow =
+    o.bizType === 'EXPENSE'
+      ? `<tr><th>出差城市</th><td>${escapeHtml(o.city || '-')}</td><th>住宿晚数</th><td>${escapeHtml(o.days || 1)} 晚</td></tr>`
+      : o.bizType === 'LEAVE'
+        ? `<tr><th>请假类型</th><td>${escapeHtml(leaveTypeLabel(o.leaveType))}</td><th>请假天数</th><td>${escapeHtml(o.days || 1)} 天</td></tr>`
+        : `<tr><th>规格/条款</th><td colspan="3">${escapeHtml(o.itemSpec || '-')}</td></tr>`
+
+  const tlRows =
+    timeline.value.length > 0
+      ? timeline.value
+          .map(
+            (n) => `<tr>
+              <td>${escapeHtml(n.activityName || n.activityId)}</td>
+              <td>${escapeHtml(n.status === 'COMPLETED' ? '已完成' : '处理中')}</td>
+              <td>${escapeHtml(n.assignee || '-')}</td>
+              <td>${escapeHtml(n.comment || '-')}</td>
+              <td>${escapeHtml(formatDateTime(n.endTime || n.startTime))}</td>
+            </tr>`
+          )
+          .join('')
+      : '<tr><td colspan="5" style="text-align:center;color:#64748b">暂无流程节点记录</td></tr>'
+
+  const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>OA 审批归档单 - ${escapeHtml(o.orderNo)}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; color: #0f172a; padding: 28px 36px; margin: 0; font-size: 13px; line-height: 1.6; }
+    .head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 20px; }
+    .head h1 { margin: 0; font-size: 20px; }
+    .head-meta { font-size: 12px; color: #475569; text-align: right; }
+    h2 { font-size: 14px; margin: 20px 0 8px; padding-left: 8px; border-left: 3px solid #0052d9; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; vertical-align: top; }
+    th { background: #f8fafc; color: #334155; font-weight: 600; width: 16%; white-space: nowrap; }
+    .reason { border: 1px solid #cbd5e1; padding: 10px 12px; background: #fff; white-space: pre-wrap; }
+    .foot { margin-top: 28px; display: flex; justify-content: space-between; font-size: 12px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 10px; }
+    @media print { body { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div>
+      <h1>YoosooRAG 企业 OA 审批归档单</h1>
+      <div style="margin-top:4px;color:#475569;">${escapeHtml(o.title)}</div>
+    </div>
+    <div class="head-meta">
+      <div>单号：${escapeHtml(o.orderNo)}</div>
+      <div>打印时间：${escapeHtml(formatDateTime(new Date()))}</div>
+    </div>
+  </div>
+
+  <h2>一、审批单基本信息</h2>
+  <table>
+    <tr>
+      <th>业务类型</th><td>${escapeHtml(bizTypeLabel(o.bizType))}</td>
+      <th>流程状态</th><td>${escapeHtml(orderStatusMeta(o.status).label)}</td>
+    </tr>
+    <tr>
+      <th>申请人</th><td>${escapeHtml(o.applicantName || `#${o.applicantId}`)}</td>
+      <th>当前节点</th><td>${escapeHtml(o.currentNode || '-')}</td>
+    </tr>
+    <tr>
+      <th>${o.bizType === 'LEAVE' ? '请假天数' : '申请金额'}</th>
+      <td>${escapeHtml(o.bizType === 'LEAVE' ? `${o.days || 1} 天` : formatMoney(o.amount))}</td>
+      <th>提交时间</th><td>${escapeHtml(formatDateTime(o.createdAt))}</td>
+    </tr>
+    ${extraRow}
+  </table>
+  <div class="reason"><strong>申请事由：</strong>${escapeHtml(o.reason)}</div>
+
+  <h2>二、AI 合规预审报告</h2>
+  <table>
+    <tr><th>风险评级</th><td colspan="3">${escapeHtml(riskMeta(o.aiRiskLevel).label)}</td></tr>
+    <tr><th>风险结论</th><td colspan="3">${escapeHtml(o.aiAuditSummary || '暂无结论')}</td></tr>
+    <tr><th>命中制度条款</th><td colspan="3">${escapeHtml(o.aiMatchedRule || '未匹配到特定超标条款')}</td></tr>
+    <tr><th>审批处置建议</th><td colspan="3">${escapeHtml(o.aiSuggestion || '-')}</td></tr>
+  </table>
+
+  <h2>三、Flowable 流程流转时间轴</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:20%">流程节点</th>
+        <th style="width:12%">状态</th>
+        <th style="width:16%">处理人</th>
+        <th>审批意见</th>
+        <th style="width:20%">时间</th>
+      </tr>
+    </thead>
+    <tbody>${tlRows}</tbody>
+  </table>
+
+  <div class="foot">
+    <span>归档系统：YoosooRAG AI 制度与审批平台</span>
+    <span>操作人：${escapeHtml(authStore.user?.nickname || authStore.user?.username || '-')}</span>
+  </div>
+</body>
+</html>`
+
+  win.document.open()
+  win.document.write(html)
+  win.document.close()
+  win.focus()
+  setTimeout(() => {
+    win.print()
+  }, 200)
+}
+
 async function exportCsv() {
   exporting.value = true
   try {
@@ -923,6 +1067,23 @@ onMounted(async () => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.detail-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding-right: 12px;
+}
+
+.detail-drawer-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .detail-stack {

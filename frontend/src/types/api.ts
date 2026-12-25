@@ -564,3 +564,31 @@ export interface ServerHistoryPoint {
   liveThreads: number
   hikariActive: number
 }
+
+export interface AiAgent {
+  id: number
+  agentCode: string
+  name: string
+  avatarColor: string
+  description?: string
+  systemPrompt: string
+  modelName: string
+  temperature: number
+  maxTokens: number
+  topK: number
+  similarityThreshold: number
+  enableRag: boolean
+  strictRagOnly: boolean
+  enablePiiMask: boolean
+  categoryIds?: string
+  visibility: 'PUBLIC' | 'DEPT' | 'ADMIN_ONLY' | string
+  deptId?: number | null
+  welcomeMessage?: string
+  starterPromptsJson?: string
+  enabled: boolean
+  isDefault: boolean
+  usageCount: number
+  createdBy?: string
+  createdAt?: string
+  updatedAt?: string
+}

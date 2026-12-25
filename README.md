@@ -119,7 +119,7 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ---
 
-## 五、深度技术文档目录（Docs-First · 完整 8 篇）
+## 五、深度技术文档目录（Docs-First · 完整 9 篇）
 
 本项目坚持源码精简自解释、核心原理沉淀在文档中，推荐按顺序阅读：
 
@@ -131,3 +131,4 @@ docker compose -f docker-compose.prod.yml up -d --build
 6. [06 - 生产部署全攻略（阿里云 2C2G ECS 与零成本云 PaaS 双轨方案）](docs/06-deploy-guide.md)
 7. [07 - V4 安全架构、高并发治理与 2C2G 容量扩容指南](docs/07-security-and-concurrency.md)
 8. [08 - 全链路监控、五大审计模块与生产运维手册](docs/08-monitoring-and-audit.md)
+9. [09 - 可配置智能体架构与企业落地 100 问工程方案](docs/09-enterprise-hardening-and-agents.md)
