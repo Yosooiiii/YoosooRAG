@@ -5,14 +5,15 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.Date;
+import java.util.UUID;
 
-/**
- * 无状态 JWT 令牌签发与解析工具
- */
 @Component
 public class JwtTokenProvider {
 
@@ -27,9 +28,15 @@ public class JwtTokenProvider {
     }
 
     public String generateToken(LoginUser user) {
+        String tokenId = StringUtils.hasText(user.getTokenId())
+                ? user.getTokenId()
+                : UUID.randomUUID().toString().replace("-", "");
+        user.setTokenId(tokenId);
+
         Date now = new Date();
         Date expiry = new Date(now.getTime() + properties.getJwt().getExpirationMs());
         return Jwts.builder()
+                .id(tokenId)
                 .subject(user.getUsername())
                 .claim("uid", user.getUserId())
                 .claim("nick", user.getNickname())
@@ -53,6 +60,11 @@ public class JwtTokenProvider {
                 .nickname(claims.get("nick", String.class))
                 .deptId(claims.get("deptId", Long.class))
                 .roleCode(claims.get("role", String.class))
+                .tokenId(claims.getId())
                 .build();
+    }
+
+    public LocalDateTime calculateExpiry() {
+        return LocalDateTime.now().plus(Duration.ofMillis(properties.getJwt().getExpirationMs()));
     }
 }

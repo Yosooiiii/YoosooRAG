@@ -1,5 +1,6 @@
 package com.yosoo.rag.module.system.controller;
 
+import com.yosoo.rag.common.annotation.RateLimit;
 import com.yosoo.rag.common.api.Result;
 import com.yosoo.rag.common.security.SecurityContextHelper;
 import com.yosoo.rag.module.system.dto.ChangePasswordRequest;
@@ -11,11 +12,13 @@ import com.yosoo.rag.module.system.entity.SysDept;
 import com.yosoo.rag.module.system.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @Tag(name = "1. 系统认证与个人中心")
 @RestController
@@ -26,9 +29,23 @@ public class AuthController {
     private final AuthService authService;
 
     @Operation(summary = "账号密码登录，换取 JWT 令牌")
+    @RateLimit(key = "auth:login", permitsPerMinute = 30, scope = RateLimit.Scope.IP)
     @PostMapping("/login")
-    public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
-        return Result.ok(authService.login(request));
+    public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
+        return Result.ok(authService.login(request, httpRequest));
+    }
+
+    @Operation(summary = "退出登录并吊销当前令牌")
+    @PostMapping("/logout")
+    public Result<Void> logout() {
+        authService.logout(SecurityContextHelper.getCurrentUserOrNull());
+        return Result.ok();
+    }
+
+    @Operation(summary = "获取当前用户动态菜单树与按钮权限")
+    @GetMapping("/menus")
+    public Result<Map<String, Object>> menus() {
+        return Result.ok(authService.getUserMenus(SecurityContextHelper.getCurrentUser()));
     }
 
     @Operation(summary = "获取当前登录用户信息")

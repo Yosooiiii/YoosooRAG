@@ -5,9 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/**
- * 当前登录用户上下文对象（同时服务于 OA 审批人与 RAG 检索权限隔离）
- */
+import java.util.Set;
+
 @Data
 @Builder
 @NoArgsConstructor
@@ -19,6 +18,8 @@ public class LoginUser {
     private String nickname;
     private Long deptId;
     private String roleCode;
+    private String tokenId;
+    private Set<String> permissions;
 
     public boolean isAdmin() {
         return "ADMIN".equalsIgnoreCase(roleCode);

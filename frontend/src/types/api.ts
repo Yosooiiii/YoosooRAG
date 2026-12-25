@@ -1,3 +1,23 @@
+export interface PageResult<T> {
+  records: T[]
+  total: number
+  pageNum: number
+  pageSize: number
+}
+
+export interface UserProfile {
+  token: string
+  userId: number
+  username: string
+  nickname: string
+  email?: string
+  phone?: string
+  deptId: number
+  deptName: string
+  roleCode: string
+  permissions?: string[]
+}
+
 export interface DashboardTrendItem {
   date: string
   chats?: number
@@ -247,6 +267,113 @@ export interface SysDept {
   createdAt?: string
 }
 
+export interface DeptTreeVO {
+  id: number
+  parentId: number
+  deptName: string
+  deptCode: string
+  leaderName?: string
+  sortOrder?: number
+  userCount?: number
+  children?: DeptTreeVO[]
+}
+
+export interface MenuTreeVO {
+  id: number
+  parentId: number
+  menuName: string
+  menuType: 'M' | 'C' | 'F' | string
+  path?: string
+  component?: string
+  perms?: string
+  icon?: string
+  sortOrder?: number
+  visible?: boolean
+  enabled?: boolean
+  children?: MenuTreeVO[]
+}
+
+export interface AuthMenusVO {
+  menus: MenuTreeVO[]
+  permissions: string[]
+}
+
+export interface SysRole {
+  id: number
+  roleCode: string
+  roleName: string
+  dataScope: 'ALL' | 'DEPT_AND_CHILD' | 'DEPT' | 'SELF' | string
+  enabled: boolean
+  isSystem?: boolean
+  remark?: string
+  sortOrder?: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface SysDictType {
+  id: number
+  dictType: string
+  dictName: string
+  enabled: boolean
+  isSystem?: boolean
+  remark?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface SysDictData {
+  id: number
+  dictType: string
+  dictLabel: string
+  dictValue: string
+  tagTheme?: 'default' | 'primary' | 'success' | 'warning' | 'danger' | string
+  sortOrder?: number
+  enabled: boolean
+  isDefault?: boolean
+  remark?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface SysStorageConfig {
+  id: number
+  name: string
+  provider: 'LOCAL' | 'MINIO' | 'ALIYUN_OSS' | 'TENCENT_COS' | string
+  endpoint?: string
+  bucket?: string
+  region?: string
+  accessKey?: string
+  secretKey?: string
+  basePath?: string
+  publicDomain?: string
+  isDefault: boolean
+  enabled: boolean
+  remark?: string
+  updatedAt?: string
+}
+
+export interface SysFileRecord {
+  id: number
+  originalName: string
+  storedName?: string
+  fileExt?: string
+  fileSize?: number
+  sha256?: string
+  storageProvider?: string
+  storagePath?: string
+  bizModule?: string
+  uploaderId?: number
+  uploaderName?: string
+  createdAt?: string
+}
+
+export interface FileStatsVO {
+  totalFiles: number
+  totalSizeBytes: number
+  byExt: Record<string, number>
+}
+
 export interface UserVO {
   id: number
   username: string
@@ -257,6 +384,10 @@ export interface UserVO {
   deptName?: string
   roleCode: string
   enabled: boolean
+  locked?: boolean
+  loginFailCount?: number
+  lastLoginAt?: string
+  lastLoginIp?: string
   createdAt?: string
 }
 
@@ -272,6 +403,7 @@ export interface SysConfig {
 
 export interface SysAuditLog {
   id: number
+  traceId?: string
   operatorId?: number
   operator: string
   roleCode?: string
@@ -279,6 +411,12 @@ export interface SysAuditLog {
   action: string
   targetId?: string
   detail?: string
+  httpMethod?: string
+  requestUri?: string
+  clientIp?: string
+  requestParams?: string
+  costMs?: number
   status: string
+  errorMsg?: string
   createdAt?: string
 }

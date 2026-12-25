@@ -1,16 +1,99 @@
 INSERT INTO sys_dept (id, parent_id, dept_name, dept_code, leader_name, sort_order) VALUES
-    (1, 0, '潍坊总部综合管理部', 'HQ_ADMIN', '陈总监', 1),
-    (2, 1, '智能制造研发中心', 'RD_CENTER', '张经理', 2),
-    (3, 1, '计划财务部', 'FINANCE', '李会计', 3),
-    (4, 1, '供应链与采购部', 'PROCUREMENT', '周主管', 4);
-ALTER TABLE sys_dept ALTER COLUMN id RESTART WITH 10;
+    (1, 0, '潍坊总部集团', 'HQ_GROUP', '陈总', 1),
+    (2, 1, '综合管理部', 'HQ_ADMIN', '陈总监', 2),
+    (3, 1, '智能制造研发中心', 'RD_CENTER', '张经理', 3),
+    (4, 3, 'AI 算法与平台组', 'RD_AI', '王工', 1),
+    (5, 3, '工业软件研发组', 'RD_MES', '赵工', 2),
+    (6, 1, '计划财务部', 'FINANCE', '李会计', 4),
+    (7, 1, '供应链与采购部', 'PROCUREMENT', '周主管', 5);
+ALTER TABLE sys_dept ALTER COLUMN id RESTART WITH 20;
+
+INSERT INTO sys_role (id, role_name, role_code, data_scope, sort_order, enabled, is_system, remark) VALUES
+    (1, '超级管理员', 'ADMIN', 'ALL', 1, TRUE, TRUE, '拥有全系统功能权限与全部门数据范围'),
+    (2, '部门经理', 'MANAGER', 'DEPT_AND_CHILD', 2, TRUE, TRUE, '负责本部门及子部门审批与知识管理'),
+    (3, '财务复核', 'FINANCE', 'DEPT', 3, TRUE, TRUE, '负责大额/高风险报销、采购与合同财务复核'),
+    (4, '普通员工', 'EMPLOYEE', 'SELF', 4, TRUE, TRUE, '发起审批、使用 AI 制度问答与公文起草');
+ALTER TABLE sys_role ALTER COLUMN id RESTART WITH 20;
+
+INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, path, component, perms, icon, sort_order) VALUES
+    (1, 0, '业务协同', 'M', '/workspace', NULL, NULL, 'app', 1),
+    (11, 1, '工作台', 'C', '/dashboard', 'DashboardView', 'dashboard:view', 'dashboard', 1),
+    (12, 1, '知识库中心', 'C', '/knowledge', 'KnowledgeView', 'rag:doc:list', 'book-open', 2),
+    (121, 12, '上传/新建制度', 'F', NULL, NULL, 'rag:doc:add', NULL, 1),
+    (122, 12, '删除制度', 'F', NULL, NULL, 'rag:doc:delete', NULL, 2),
+    (123, 12, '检索与ACL实验室', 'F', NULL, NULL, 'rag:debug:run', NULL, 3),
+    (13, 1, 'AI 制度问答', 'C', '/chat', 'RagChatView', 'rag:chat:use', 'chat-message', 3),
+    (14, 1, 'AI 公文与合规', 'C', '/doc-studio', 'DocStudioView', 'doc:studio:use', 'file-paste', 4),
+    (15, 1, 'OA 审批中心', 'C', '/approvals', 'ApprovalView', 'oa:approval:list', 'task-checked', 5),
+    (151, 15, '办理审批任务', 'F', NULL, NULL, 'oa:task:approve', NULL, 1),
+    (2, 0, '系统管理', 'M', '/system', NULL, NULL, 'setting', 2),
+    (21, 2, '用户与部门', 'C', '/admin/org', 'OrgAdminView', 'sys:user:list', 'usergroup', 1),
+    (211, 21, '新增/编辑用户', 'F', NULL, NULL, 'sys:user:edit', NULL, 1),
+    (212, 21, '删除用户', 'F', NULL, NULL, 'sys:user:delete', NULL, 2),
+    (213, 21, '部门维护', 'F', NULL, NULL, 'sys:dept:edit', NULL, 3),
+    (22, 2, '角色权限', 'C', '/admin/roles', 'RoleAdminView', 'sys:role:list', 'secured', 2),
+    (221, 22, '角色授权维护', 'F', NULL, NULL, 'sys:role:edit', NULL, 1),
+    (23, 2, '菜单管理', 'C', '/admin/menus', 'MenuAdminView', 'sys:menu:list', 'tree-round-dot', 3),
+    (231, 23, '菜单维护', 'F', NULL, NULL, 'sys:menu:edit', NULL, 1),
+    (24, 2, '数据字典', 'C', '/admin/dicts', 'DictAdminView', 'sys:dict:list', 'books', 4),
+    (241, 24, '字典维护', 'F', NULL, NULL, 'sys:dict:edit', NULL, 1),
+    (25, 2, '参数与 AI 配置', 'C', '/settings', 'SettingsView', 'sys:config:list', 'adjustment', 5),
+    (251, 25, '修改系统参数', 'F', NULL, NULL, 'sys:config:edit', NULL, 1),
+    (26, 2, '存储与文件', 'C', '/admin/storage', 'StorageFileView', 'sys:storage:list', 'server', 6),
+    (261, 26, '存储与文件维护', 'F', NULL, NULL, 'sys:storage:edit', NULL, 1),
+    (3, 0, '系统监控', 'M', '/monitor', NULL, NULL, 'chart-analytics', 3),
+    (31, 3, '操作审计日志', 'C', '/admin/audit', 'AuditLogView', 'monitor:audit:list', 'history', 1);
+ALTER TABLE sys_menu ALTER COLUMN id RESTART WITH 500;
+
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT 1, id FROM sys_menu;
+
+INSERT INTO sys_role_menu (role_id, menu_id) VALUES
+    (2,1),(2,11),(2,12),(2,121),(2,13),(2,14),(2,15),(2,151),(2,2),(2,21),(2,25),(2,3),(2,31),
+    (3,1),(3,11),(3,12),(3,121),(3,13),(3,14),(3,15),(3,151),(3,2),(3,25),(3,3),(3,31),
+    (4,1),(4,11),(4,12),(4,13),(4,14),(4,15),(4,2),(4,25);
 
 INSERT INTO sys_user (id, username, password_hash, nickname, email, phone, dept_id, role_code) VALUES
-    (1, 'admin',    '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '系统管理员', 'admin@yosoo.cn', '13800000001', 1, 'ADMIN'),
-    (2, 'manager',  '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '张经理', 'manager@yosoo.cn', '13800000002', 2, 'MANAGER'),
-    (3, 'finance',  '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '李会计', 'finance@yosoo.cn', '13800000003', 3, 'FINANCE'),
-    (4, 'employee', '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '王工', 'wang@yosoo.cn', '13800000004', 2, 'EMPLOYEE');
-ALTER TABLE sys_user ALTER COLUMN id RESTART WITH 10;
+    (1, 'admin',    '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '系统管理员', 'admin@yosoo.cn', '13800000001', 2, 'ADMIN'),
+    (2, 'manager',  '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '张经理', 'manager@yosoo.cn', '13800000002', 3, 'MANAGER'),
+    (3, 'finance',  '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '李会计', 'finance@yosoo.cn', '13800000003', 6, 'FINANCE'),
+    (4, 'employee', '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '王工', 'wang@yosoo.cn', '13800000004', 4, 'EMPLOYEE');
+ALTER TABLE sys_user ALTER COLUMN id RESTART WITH 20;
+
+INSERT INTO sys_dict_type (id, dict_name, dict_type, enabled, remark) VALUES
+    (1, '审批业务类型', 'oa_biz_type', TRUE, 'OA 审批流单据类型'),
+    (2, 'AI 风险等级', 'ai_risk_level', TRUE, 'AI 合规预审风险分级'),
+    (3, '知识库可见范围', 'kb_visibility', TRUE, '文档 ACL 权限隔离级别'),
+    (4, '角色数据权限', 'sys_data_scope', TRUE, '角色组织数据范围定义'),
+    (5, '公文起草类型', 'doc_draft_type', TRUE, 'AI 公文工作室文档类别');
+ALTER TABLE sys_dict_type ALTER COLUMN id RESTART WITH 20;
+
+INSERT INTO sys_dict_data (id, dict_type, dict_label, dict_value, tag_theme, sort_order) VALUES
+    (1, 'oa_biz_type', '差旅报销', 'EXPENSE', 'primary', 1),
+    (2, 'oa_biz_type', '请假申请', 'LEAVE', 'success', 2),
+    (3, 'oa_biz_type', '设备采购', 'PURCHASE', 'warning', 3),
+    (4, 'oa_biz_type', '合同用印', 'CONTRACT', 'danger', 4),
+    (5, 'ai_risk_level', '低风险合规', 'LOW', 'success', 1),
+    (6, 'ai_risk_level', '中风险复核', 'MEDIUM', 'warning', 2),
+    (7, 'ai_risk_level', '高风险拦截', 'HIGH', 'danger', 3),
+    (8, 'kb_visibility', '全员公开', 'PUBLIC', 'success', 1),
+    (9, 'kb_visibility', '仅本部门', 'DEPT', 'warning', 2),
+    (10, 'kb_visibility', '仅管理员', 'ADMIN_ONLY', 'danger', 3),
+    (11, 'sys_data_scope', '全部数据权限', 'ALL', 'primary', 1),
+    (12, 'sys_data_scope', '本部门及子部门', 'DEPT_AND_CHILD', 'success', 2),
+    (13, 'sys_data_scope', '仅本部门', 'DEPT', 'warning', 3),
+    (14, 'sys_data_scope', '仅本人数据', 'SELF', 'default', 4),
+    (15, 'doc_draft_type', '正式通知', 'NOTICE', 'primary', 1),
+    (16, 'doc_draft_type', '请示报告', 'REPORT', 'success', 2),
+    (17, 'doc_draft_type', '规章制度', 'POLICY', 'warning', 3),
+    (18, 'doc_draft_type', '合同文本', 'CONTRACT', 'danger', 4);
+ALTER TABLE sys_dict_data ALTER COLUMN id RESTART WITH 50;
+
+INSERT INTO sys_storage_config (id, name, provider, endpoint, bucket, region, access_key, secret_key, base_path, public_domain, is_default, enabled, remark) VALUES
+    (1, '本地服务器存储', 'LOCAL', 'local://filesystem', 'yosoo-local', 'cn-local', '', '', './uploads', '/api/admin/files', TRUE, TRUE, '默认本地持久化目录，适合单机与 2C2G 轻量服务器'),
+    (2, 'MinIO 私有对象存储', 'MINIO', 'http://127.0.0.1:9000', 'yosoo-rag', 'us-east-1', 'minioadmin', 'minioadmin', 'rag/', '', FALSE, FALSE, '内网私有化部署推荐'),
+    (3, '阿里云 OSS 对象存储', 'ALIYUN_OSS', 'https://oss-cn-beijing.aliyuncs.com', 'yosoo-rag-prod', 'cn-beijing', '', '', 'rag/', '', FALSE, FALSE, '公网多实例水平扩容推荐');
+ALTER TABLE sys_storage_config ALTER COLUMN id RESTART WITH 10;
 
 INSERT INTO kb_category (id, name, code, description, sort_order) VALUES
     (1, '差旅与财务制度', 'FINANCE_POLICY', '差旅住宿、费用报销、预算与资金审批规范', 1),
@@ -28,30 +111,35 @@ INSERT INTO sys_config (config_key, config_value, config_group, description, upd
     ('policy.tier1_hotel_limit', '600', 'POLICY', '一线城市住宿标准上限（元/晚）', 'admin'),
     ('policy.tier2_hotel_limit', '500', 'POLICY', '青岛/济南/新一线城市住宿上限（元/晚）', 'admin'),
     ('policy.tier3_hotel_limit', '350', 'POLICY', '其他地级市住宿标准上限（元/晚）', 'admin'),
-    ('policy.large_amount_threshold', '5000', 'POLICY', '单笔报销触发财务复核的大额阈值（元）', 'admin');
+    ('policy.large_amount_threshold', '5000', 'POLICY', '单笔报销触发财务复核的大额阈值（元）', 'admin'),
+    ('security.login_max_failures', '5', 'SECURITY', '连续登录失败触发自动锁定的次数阈值', 'admin'),
+    ('security.lock_minutes', '15', 'SECURITY', '账号锁定冷却时长（分钟）', 'admin'),
+    ('security.ai_rate_limit_per_min', '20', 'SECURITY', '单用户每分钟 AI 接口最大请求次数', 'admin'),
+    ('file.allowed_exts', 'pdf,doc,docx,md,txt,xls,xlsx,png,jpg,jpeg', 'FILE', '全站允许上传的文件后缀白名单（逗号分隔）', 'admin'),
+    ('file.max_size_mb', '20', 'FILE', '单文件最大上传体积限制（MB）', 'admin');
 
-INSERT INTO kb_document (id, category_id, title, file_name, file_type, file_size, dept_id, visibility, security_lvl, chunk_count, status, content_preview, full_content, uploader_id) VALUES
-    (1, 1, '2026年员工差旅费报销管理制度', '2026-travel-expense-policy.md', 'md', 1024, 3, 'PUBLIC', 'INTERNAL', 2, 'READY',
+INSERT INTO kb_document (id, category_id, title, file_name, file_type, file_size, dept_id, visibility, security_lvl, chunk_size, chunk_overlap, chunk_count, status, content_preview, full_content, uploader_id) VALUES
+    (1, 1, '2026年员工差旅费报销管理制度', '2026-travel-expense-policy.md', 'md', 1024, 6, 'PUBLIC', 'INTERNAL', 500, 80, 2, 'READY',
      '第4.1条 住宿费标准：一线城市600元/晚，青岛/济南等500元/晚，其他地级市350元/晚。第4.2条 单笔报销超5000元或住宿超标须财务复核。',
      '第4.1条 住宿费标准：普通员工出差一线城市（北京、上海、深圳、广州）住宿费上限为 600 元/晚；省内重点及新一线城市（青岛、济南、杭州、南京）住宿费上限为 500 元/晚；其他地级市上限为 350 元/晚。第4.2条 超标与大额审批：单笔报销超过 5000 元须经财务部复核；住宿超标须附书面情况说明并由财务复核确认。', 1),
-    (2, 2, '2026年员工考勤与休假管理办法', '2026-hr-leave-policy.md', 'md', 960, 1, 'PUBLIC', 'INTERNAL', 2, 'READY',
+    (2, 2, '2026年员工考勤与休假管理办法', '2026-hr-leave-policy.md', 'md', 960, 2, 'PUBLIC', 'INTERNAL', 500, 80, 2, 'READY',
      '第3.1条 年假与事假：连续请假3天以内由部门经理审批；超过3天须追加综合管理部/总监审批。第3.2条 病假超过2天须附二级以上医院诊断证明。',
      '第3.1条 请假分级审批：员工申请年假、事假或调休，单次 3 天及以内由直属部门经理审批即可生效；单次超过 3 天须在经理审批后追加综合管理部总监复核。第3.2条 病假证明：连续病假超过 2 天必须提供二级及以上医院出具的诊断证明与休假建议书。', 1),
-    (3, 3, '研发与办公设备采购管理规范', '2026-procurement-policy.md', 'md', 880, 4, 'PUBLIC', 'INTERNAL', 1, 'READY',
+    (3, 3, '研发与办公设备采购管理规范', '2026-procurement-policy.md', 'md', 880, 7, 'PUBLIC', 'INTERNAL', 500, 80, 1, 'READY',
      '第2.1条 办公与研发设备采购预算超过 3000 元须提供至少两家供应商比价单，并经部门经理及财务部双审批。',
      '第2.1条 采购比价与审批：单次办公或研发设备采购金额在 3000 元以内需说明用途并由部门经理与财务复核；超过 3000 元须在事由中列明至少两家供应商比价说明，单笔超 10000 元须走正式招采合同评审。', 1),
-    (4, 4, '财务部核心资金调度与风控保密细则', 'finance-confidential-rules.md', 'md', 640, 3, 'DEPT', 'CONFIDENTIAL', 1, 'READY',
+    (4, 4, '财务部核心资金调度与风控保密细则', 'finance-confidential-rules.md', 'md', 640, 6, 'DEPT', 'CONFIDENTIAL', 500, 80, 1, 'READY',
      '财务部内部密级文档：大额对公转账超过 50 万元需执行 U-Key 双人复核与资金总监授权，仅计划财务部与管理员可见。',
      '财务部内部密级文档：大额对公转账超过 50 万元必须执行财务 U-Key 双人复核、银企直连二次校验与资金总监书面授权，本细则仅限计划财务部与系统管理员查阅，严禁对外部门扩散。', 3);
 ALTER TABLE kb_document ALTER COLUMN id RESTART WITH 10;
 
 INSERT INTO kb_chunk (id, doc_id, category_id, dept_id, visibility, chunk_index, content, char_count) VALUES
-    (1, 1, 1, 3, 'PUBLIC', 0, '第4.1条 住宿费标准：普通员工出差一线城市（北京、上海、深圳、广州）住宿费上限为 600 元/晚；省内重点及新一线城市（青岛、济南、杭州、南京）住宿费上限为 500 元/晚；其他地级市上限为 350 元/晚。', 98),
-    (2, 1, 1, 3, 'PUBLIC', 1, '第4.2条 超标与大额审批：单笔报销超过 5000 元须经财务部复核；住宿超标须附书面情况说明并由财务复核确认。', 55),
-    (3, 2, 2, 1, 'PUBLIC', 0, '第3.1条 请假分级审批：员工申请年假、事假或调休，单次 3 天及以内由直属部门经理审批即可生效；单次超过 3 天须在经理审批后追加综合管理部总监复核。', 76),
-    (4, 2, 2, 1, 'PUBLIC', 1, '第3.2条 病假证明：连续病假超过 2 天必须提供二级及以上医院出具的诊断证明与休假建议书。', 44),
-    (5, 3, 3, 4, 'PUBLIC', 0, '第2.1条 采购比价与审批：单次办公或研发设备采购金额在 3000 元以内需说明用途并由部门经理与财务复核；超过 3000 元须在事由中列明至少两家供应商比价说明，单笔超 10000 元须走正式招采合同评审。', 97),
-    (6, 4, 4, 3, 'DEPT',   0, '财务部内部密级文档：大额对公转账超过 50 万元必须执行财务 U-Key 双人复核、银企直连二次校验与资金总监书面授权，本细则仅限计划财务部与系统管理员查阅，严禁对外部门扩散。', 87);
+    (1, 1, 1, 6, 'PUBLIC', 0, '第4.1条 住宿费标准：普通员工出差一线城市（北京、上海、深圳、广州）住宿费上限为 600 元/晚；省内重点及新一线城市（青岛、济南、杭州、南京）住宿费上限为 500 元/晚；其他地级市上限为 350 元/晚。', 98),
+    (2, 1, 1, 6, 'PUBLIC', 1, '第4.2条 超标与大额审批：单笔报销超过 5000 元须经财务部复核；住宿超标须附书面情况说明并由财务复核确认。', 55),
+    (3, 2, 2, 2, 'PUBLIC', 0, '第3.1条 请假分级审批：员工申请年假、事假或调休，单次 3 天及以内由直属部门经理审批即可生效；单次超过 3 天须在经理审批后追加综合管理部总监复核。', 76),
+    (4, 2, 2, 2, 'PUBLIC', 1, '第3.2条 病假证明：连续病假超过 2 天必须提供二级及以上医院出具的诊断证明与休假建议书。', 44),
+    (5, 3, 3, 7, 'PUBLIC', 0, '第2.1条 采购比价与审批：单次办公或研发设备采购金额在 3000 元以内需说明用途并由部门经理与财务复核；超过 3000 元须在事由中列明至少两家供应商比价说明，单笔超 10000 元须走正式招采合同评审。', 97),
+    (6, 4, 4, 6, 'DEPT',   0, '财务部内部密级文档：大额对公转账超过 50 万元必须执行财务 U-Key 双人复核、银企直连二次校验与资金总监书面授权，本细则仅限计划财务部与系统管理员查阅，严禁对外部门扩散。', 87);
 ALTER TABLE kb_chunk ALTER COLUMN id RESTART WITH 10;
 
 INSERT INTO rag_prompt_template (id, name, category, description, prompt_template, is_system, usage_count, creator_id) VALUES
@@ -64,7 +152,7 @@ INSERT INTO rag_prompt_template (id, name, category, description, prompt_templat
 ALTER TABLE rag_prompt_template ALTER COLUMN id RESTART WITH 20;
 
 INSERT INTO sys_notification (id, user_id, type, title, content, biz_type, is_read) VALUES
-    (1, 1, 'SYSTEM', '欢迎使用 YoosooRAG V3 企业工作台', '系统已就绪：已加载 4 套 Flowable 审批流程、4 份企业示范制度与 6 条快捷 Prompt 模板。', 'SYSTEM', FALSE),
+    (1, 1, 'SYSTEM', '欢迎使用 YoosooRAG V4 企业中台底座', '已启用 JDK 21 虚拟线程、Caffeine 多级缓存、TraceId 全链路追踪、RBAC 权限树与组织树管理。', 'SYSTEM', FALSE),
     (2, 2, 'SYSTEM', '部门审批待办提醒已启用', '员工提交报销、请假、采购或合同申请时，AI 将先完成合规预审并推送通知至您的收件箱。', 'SYSTEM', FALSE),
     (3, 3, 'SYSTEM', '财务风控自动路由已启用', '单笔超额或被 AI 标记为 HIGH 风险的单据将在经理同意后自动路由至财务复核。', 'SYSTEM', FALSE),
     (4, 4, 'SYSTEM', '试试 AI 对话一键发起审批', '在 AI 制度问答页面输入出差或请假需求，点击「AI 识别为审批单」即可自动填单发起。', 'SYSTEM', FALSE);

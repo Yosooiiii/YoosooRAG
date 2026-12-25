@@ -14,6 +14,7 @@ public class YosooProperties {
 
     private Jwt jwt = new Jwt();
     private Ai ai = new Ai();
+    private Storage storage = new Storage();
 
     @Data
     public static class Jwt {
@@ -28,5 +29,10 @@ public class YosooProperties {
         private int chunkOverlap = 80;
         private int topK = 4;
         private double similarityThreshold = 0.55;
+    }
+
+    @Data
+    public static class Storage {
+        private String localDir = "./uploads";
     }
 }

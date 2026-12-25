@@ -22,5 +22,10 @@ public class UserVO {
     private String deptName;
     private String roleCode;
     private Boolean enabled;
+    private Integer loginFailCount;
+    private LocalDateTime lockedUntil;
+    private boolean locked;
+    private LocalDateTime lastLoginAt;
+    private String lastLoginIp;
     private LocalDateTime createdAt;
 }

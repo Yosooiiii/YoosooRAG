@@ -3,155 +3,270 @@
     <t-alert
       v-if="!authStore.isAdmin"
       theme="info"
-      message="当前角色具备组织架构与人员只读权限；新增、编辑、启停账号与密码重置仅限系统管理员操作。"
+      message="当前角色具备组织架构与人员只读权限；部门维护、成员编辑、账号解锁与密码重置仅限管理员操作。"
     />
 
-    <section class="ys-surface-pad">
-      <div class="ys-toolbar tab-bar">
-        <t-tabs v-model="activeTab" class="clean-tabs">
-          <t-tab-panel value="users" :label="`成员管理 (${users.length})`" />
-          <t-tab-panel value="depts" :label="`组织部门 (${depts.length})`" />
-        </t-tabs>
+    <div class="org-split">
+      <aside class="ys-surface-pad dept-rail">
+        <div class="rail-head">
+          <span class="ys-section-title">组织架构</span>
+          <t-button
+            v-if="authStore.isAdmin"
+            v-perm="'sys:dept:edit'"
+            size="small"
+            variant="text"
+            theme="primary"
+            @click="openDeptDrawer(undefined, 0)"
+          >
+            <template #icon><AddIcon /></template>
+            根部门
+          </t-button>
+        </div>
 
-        <div class="ys-toolbar-group">
-          <t-button v-if="activeTab === 'users' && authStore.isAdmin" theme="primary" @click="openUserDrawer()">
+        <t-input
+          v-model="deptSearch"
+          clearable
+          size="small"
+          placeholder="筛选部门名称或编码..."
+          class="rail-search"
+        >
+          <template #prefix-icon><SearchIcon /></template>
+        </t-input>
+
+        <button
+          type="button"
+          class="all-dept-btn"
+          :class="{ active: selectedDeptId === undefined }"
+          @click="selectAllDepts"
+        >
+          <span class="all-dept-label">
+            <FolderIcon size="15px" />
+            <span>全部组织</span>
+          </span>
+          <span class="dept-count-pill tabular-nums">{{ totalDeptUsers }}</span>
+        </button>
+
+        <t-skeleton
+          v-if="loadingDepts && deptTree.length === 0"
+          animation="flashed"
+          :row-col="[{ height: '28px' }, { height: '28px' }, { height: '28px' }]"
+        />
+
+        <div v-else class="dept-tree-wrap">
+          <t-tree
+            :data="deptTree"
+            :keys="deptTreeKeys"
+            :actived="selectedDeptId !== undefined ? [selectedDeptId] : []"
+            :filter="deptTreeFilter"
+            expand-all
+            activable
+            hover
+            @active="onDeptActive"
+          >
+            <template #label="{ node }">
+              <div class="tree-node-label">
+                <span class="tree-node-name" :title="node.label">{{ node.label }}</span>
+                <span class="dept-count-pill tabular-nums">{{ (node.data as DeptTreeVO).userCount ?? 0 }}</span>
+              </div>
+            </template>
+
+            <template v-if="authStore.isAdmin" #operations="{ node }">
+              <div class="tree-node-ops" @click.stop>
+                <t-tooltip content="新增子部门">
+                  <button
+                    type="button"
+                    class="tree-op-btn"
+                    aria-label="新增子部门"
+                    @click.stop="openDeptDrawer(undefined, Number(node.value))"
+                  >
+                    <AddIcon size="13px" />
+                  </button>
+                </t-tooltip>
+                <t-tooltip content="编辑部门">
+                  <button
+                    type="button"
+                    class="tree-op-btn"
+                    aria-label="编辑部门"
+                    @click.stop="openDeptDrawer(node.data as DeptTreeVO)"
+                  >
+                    <EditIcon size="13px" />
+                  </button>
+                </t-tooltip>
+                <t-popconfirm
+                  content="确认删除该部门？存在子部门、成员或文档时将被阻止。"
+                  @confirm="deleteDept(Number(node.value))"
+                >
+                  <button
+                    type="button"
+                    class="tree-op-btn danger"
+                    aria-label="删除部门"
+                    @click.stop
+                  >
+                    <DeleteIcon size="13px" />
+                  </button>
+                </t-popconfirm>
+              </div>
+            </template>
+          </t-tree>
+        </div>
+      </aside>
+
+      <section class="ys-surface-pad user-panel">
+        <div class="ys-section-head">
+          <div class="panel-title-wrap">
+            <h2 class="ys-section-title">{{ selectedDeptBreadcrumb }}</h2>
+            <span class="ys-section-sub tabular-nums">共 {{ pagination.total }} 名成员</span>
+          </div>
+          <t-button
+            v-if="authStore.isAdmin"
+            v-perm="'sys:user:edit'"
+            theme="primary"
+            @click="openUserDrawer()"
+          >
             <template #icon><AddIcon /></template>
             新增成员
           </t-button>
-          <t-button v-if="activeTab === 'depts' && authStore.isAdmin" theme="primary" @click="openDeptDrawer()">
-            <template #icon><AddIcon /></template>
-            新增部门
-          </t-button>
         </div>
-      </div>
 
-      <template v-if="activeTab === 'users'">
         <div class="filter-bar">
           <t-input
             v-model="userFilter.keyword"
             clearable
             placeholder="搜索用户名、姓名或邮箱..."
-            style="width: 240px"
-            @enter="loadUsers"
-            @clear="loadUsers"
+            style="width: 220px"
+            @enter="resetAndLoadUsers"
+            @clear="resetAndLoadUsers"
           >
             <template #prefix-icon><SearchIcon /></template>
           </t-input>
 
           <t-select
-            v-model="userFilter.deptId"
+            v-model="userFilter.roleCode"
             clearable
-            placeholder="按部门筛选"
-            style="width: 180px"
-            @change="loadUsers"
+            placeholder="全部角色"
+            style="width: 144px"
+            @change="resetAndLoadUsers"
           >
-            <t-option v-for="d in depts" :key="d.id" :value="d.id" :label="d.deptName" />
+            <t-option v-for="r in roleOptions" :key="r.roleCode" :value="r.roleCode" :label="r.roleName" />
           </t-select>
 
-          <t-button variant="outline" @click="loadUsers">
+          <t-select
+            v-model="userFilter.enabled"
+            clearable
+            placeholder="账号状态"
+            style="width: 120px"
+            @change="resetAndLoadUsers"
+          >
+            <t-option :value="true" label="已启用" />
+            <t-option :value="false" label="已停用" />
+          </t-select>
+
+          <t-button variant="outline" :loading="loadingUsers" @click="loadUsers">
             <template #icon><RefreshIcon /></template>
             刷新
           </t-button>
         </div>
 
-        <t-skeleton v-if="loadingUsers && !users.length" animation="flashed" :row-col="[{ height: '42px' }, { height: '42px' }, { height: '42px' }]" />
+        <t-skeleton
+          v-if="loadingUsers && users.length === 0"
+          animation="flashed"
+          :row-col="[{ height: '42px' }, { height: '42px' }, { height: '42px' }]"
+        />
 
-        <div v-else-if="users.length > 0" class="ys-table-wrap">
-          <t-table
-            row-key="id"
-            :data="users"
-            :columns="userColumns"
-            :loading="loadingUsers"
-            hover
-            size="medium"
-          >
-            <template #username="{ row }">
-              <span class="mono">{{ row.username }}</span>
-            </template>
-            <template #roleCode="{ row }">
-              <t-tag
-                size="small"
-                variant="light"
-                :theme="row.roleCode === 'ADMIN' ? 'danger' : row.roleCode === 'MANAGER' ? 'primary' : row.roleCode === 'FINANCE' ? 'warning' : 'default'"
-              >
-                {{ roleLabel(row.roleCode) }}
-              </t-tag>
-            </template>
-            <template #enabled="{ row }">
-              <t-switch
-                :value="row.enabled"
-                :disabled="!authStore.isAdmin || row.username === 'admin'"
-                size="small"
-                @change="(v: unknown) => toggleUserEnabled(row, Boolean(v))"
-              />
-            </template>
-            <template #createdAt="{ row }">
-              <span class="mono time-cell">{{ formatDateTime(row.createdAt) }}</span>
-            </template>
-            <template #op="{ row }">
-              <div v-if="authStore.isAdmin" class="op-actions">
-                <t-link theme="primary" hover="color" @click="openUserDrawer(row)">编辑</t-link>
-                <t-popconfirm content="将重置该用户密码为默认 123456，确认执行？" @confirm="resetPassword(row)">
-                  <t-link theme="warning" hover="color">重置密码</t-link>
-                </t-popconfirm>
-                <t-popconfirm v-if="row.username !== 'admin'" content="确认删除该成员账号？" @confirm="deleteUser(row.id)">
-                  <t-link theme="danger" hover="color">删除</t-link>
-                </t-popconfirm>
-              </div>
-              <span v-else class="read-only-tag">只读</span>
-            </template>
-          </t-table>
-        </div>
+        <template v-else-if="users.length > 0">
+          <div class="ys-table-wrap">
+            <t-table
+              row-key="id"
+              :data="users"
+              :columns="userColumns"
+              :loading="loadingUsers"
+              hover
+              size="medium"
+            >
+              <template #username="{ row }">
+                <span class="mono">{{ row.username }}</span>
+              </template>
+              <template #roleCode="{ row }">
+                <t-tag
+                  size="small"
+                  variant="light"
+                  :theme="roleTagTheme(row.roleCode)"
+                >
+                  {{ roleNameByCode(row.roleCode) }}
+                </t-tag>
+              </template>
+              <template #enabled="{ row }">
+                <t-switch
+                  :value="row.enabled"
+                  :disabled="!authStore.isAdmin || row.username === 'admin'"
+                  size="small"
+                  @change="(v: unknown) => toggleUserEnabled(row, Boolean(v))"
+                />
+              </template>
+              <template #lockStatus="{ row }">
+                <div v-if="row.locked" class="lock-cell">
+                  <t-tag size="small" variant="light" theme="danger">
+                    <template #icon><LockOnIcon /></template>
+                    已锁定<span v-if="row.loginFailCount" class="tabular-nums">({{ row.loginFailCount }})</span>
+                  </t-tag>
+                  <t-popconfirm
+                    v-if="authStore.isAdmin"
+                    :content="`确认解锁账号 ${row.username} 并清空失败次数？`"
+                    @confirm="unlockUser(row)"
+                  >
+                    <t-link theme="primary" size="small" hover="color">解锁</t-link>
+                  </t-popconfirm>
+                </div>
+                <t-tag v-else size="small" variant="light" theme="success">正常</t-tag>
+              </template>
+              <template #lastLogin="{ row }">
+                <div class="login-meta">
+                  <span class="mono time-cell">{{ formatDateTime(row.lastLoginAt) }}</span>
+                  <span v-if="row.lastLoginIp" class="mono ip-cell">{{ row.lastLoginIp }}</span>
+                </div>
+              </template>
+              <template #op="{ row }">
+                <div v-if="authStore.isAdmin" class="op-actions">
+                  <t-link theme="primary" hover="color" @click="openUserDrawer(row)">编辑</t-link>
+                  <t-popconfirm content="将重置该用户密码为默认 123456，确认执行？" @confirm="resetPassword(row)">
+                    <t-link theme="warning" hover="color">重置密码</t-link>
+                  </t-popconfirm>
+                  <t-popconfirm v-if="row.username !== 'admin'" content="确认删除该成员账号？" @confirm="deleteUser(row.id)">
+                    <t-link theme="danger" hover="color">删除</t-link>
+                  </t-popconfirm>
+                </div>
+                <span v-else class="read-only-tag">只读</span>
+              </template>
+            </t-table>
+          </div>
+
+          <div class="ys-pagination-bar">
+            <t-pagination
+              v-model="pagination.pageNum"
+              v-model:page-size="pagination.pageSize"
+              :total="pagination.total"
+              :page-size-options="[10, 20, 50]"
+              size="small"
+              show-jumper
+              @change="loadUsers"
+            />
+          </div>
+        </template>
 
         <div v-else class="ys-empty">
           <div class="ys-empty-icon"><UsergroupIcon size="20px" /></div>
           <p class="ys-empty-title">未找到匹配的成员账号</p>
-          <p class="ys-empty-desc">调整关键词或部门筛选条件，或点击右上角新增企业成员。</p>
+          <p class="ys-empty-desc">调整部门、角色或关键词筛选条件，或点击右上角新增企业成员。</p>
         </div>
-      </template>
+      </section>
+    </div>
 
-      <template v-else>
-        <t-skeleton v-if="loadingDepts && !depts.length" animation="flashed" :row-col="[{ height: '42px' }, { height: '42px' }]" />
-
-        <div v-else-if="depts.length > 0" class="ys-table-wrap">
-          <t-table
-            row-key="id"
-            :data="depts"
-            :columns="deptColumns"
-            :loading="loadingDepts"
-            hover
-            size="medium"
-          >
-            <template #deptCode="{ row }">
-              <span class="mono">{{ row.deptCode }}</span>
-            </template>
-            <template #parentId="{ row }">
-              <span>{{ deptName(row.parentId) }}</span>
-            </template>
-            <template #sortOrder="{ row }">
-              <span class="tabular-nums">{{ row.sortOrder ?? 0 }}</span>
-            </template>
-            <template #op="{ row }">
-              <div v-if="authStore.isAdmin" class="op-actions">
-                <t-link theme="primary" hover="color" @click="openDeptDrawer(row)">编辑</t-link>
-                <t-popconfirm content="确认删除该部门？部门下存在成员或文档时将阻止删除。" @confirm="deleteDept(row.id)">
-                  <t-link theme="danger" hover="color">删除</t-link>
-                </t-popconfirm>
-              </div>
-              <span v-else class="read-only-tag">只读</span>
-            </template>
-          </t-table>
-        </div>
-
-        <div v-else class="ys-empty">
-          <div class="ys-empty-icon"><FolderIcon size="20px" /></div>
-          <p class="ys-empty-title">暂无组织部门数据</p>
-          <p class="ys-empty-desc">配置企业组织部门用于文档 ACL 权限隔离与 OA 审批路由。</p>
-        </div>
-      </template>
-    </section>
-
-    <t-drawer v-model:visible="userDrawerVisible" :header="editingUserId ? '编辑成员账号' : '新增成员账号'" size="460px" :close-btn="true">
+    <t-drawer
+      v-model:visible="userDrawerVisible"
+      :header="editingUserId ? '编辑成员账号' : '新增成员账号'"
+      size="480px"
+      :close-btn="true"
+    >
       <t-form label-align="top" class="drawer-form">
         <t-form-item label="登录用户名">
           <t-input v-model="userForm.username" :disabled="Boolean(editingUserId)" placeholder="英文字母或数字，如 li_ming" />
@@ -164,16 +279,23 @@
         </t-form-item>
         <div class="form-row-2">
           <t-form-item label="所属部门">
-            <t-select v-model="userForm.deptId">
-              <t-option v-for="d in depts" :key="d.id" :value="d.id" :label="d.deptName" />
-            </t-select>
+            <t-tree-select
+              v-model="userForm.deptId"
+              :data="deptTree"
+              :keys="deptTreeKeys"
+              :tree-props="{ expandAll: true }"
+              filterable
+              placeholder="选择所属部门"
+            />
           </t-form-item>
           <t-form-item label="角色权限">
             <t-select v-model="userForm.roleCode">
-              <t-option value="EMPLOYEE" label="普通员工 (EMPLOYEE)" />
-              <t-option value="MANAGER" label="部门经理 (MANAGER)" />
-              <t-option value="FINANCE" label="财务复核 (FINANCE)" />
-              <t-option value="ADMIN" label="系统管理员 (ADMIN)" />
+              <t-option
+                v-for="r in roleOptions"
+                :key="r.roleCode"
+                :value="r.roleCode"
+                :label="`${r.roleName} (${r.roleCode})`"
+              />
             </t-select>
           </t-form-item>
         </div>
@@ -198,18 +320,21 @@
       </template>
     </t-drawer>
 
-    <t-drawer v-model:visible="deptDrawerVisible" :header="editingDeptId ? '编辑部门信息' : '新增组织部门'" size="440px" :close-btn="true">
+    <t-drawer
+      v-model:visible="deptDrawerVisible"
+      :header="editingDeptId ? '编辑部门信息' : '新增组织部门'"
+      size="440px"
+      :close-btn="true"
+    >
       <t-form label-align="top" class="drawer-form">
         <t-form-item label="上级部门">
-          <t-select v-model="deptForm.parentId">
-            <t-option :value="0" label="顶级组织（无上级）" />
-            <t-option
-              v-for="d in depts.filter((x) => x.id !== editingDeptId)"
-              :key="d.id"
-              :value="d.id"
-              :label="d.deptName"
-            />
-          </t-select>
+          <t-tree-select
+            v-model="deptForm.parentId"
+            :data="parentDeptOptions"
+            :keys="deptTreeKeys"
+            :tree-props="{ expandAll: true }"
+            placeholder="选择上级部门"
+          />
         </t-form-item>
         <t-form-item label="部门名称">
           <t-input v-model="deptForm.deptName" placeholder="如 质量管理部" />
@@ -238,26 +363,51 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { MessagePlugin, type PrimaryTableCol } from 'tdesign-vue-next'
-import { AddIcon, FolderIcon, RefreshIcon, SearchIcon, UsergroupIcon } from 'tdesign-icons-vue-next'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { MessagePlugin, type PrimaryTableCol, type TreeNodeModel, type TreeNodeValue } from 'tdesign-vue-next'
+import {
+  AddIcon,
+  DeleteIcon,
+  EditIcon,
+  FolderIcon,
+  LockOnIcon,
+  RefreshIcon,
+  SearchIcon,
+  UsergroupIcon
+} from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
-import type { SysDept, UserVO } from '@/types/api'
+import type { DeptTreeVO, PageResult, SysRole, UserVO } from '@/types/api'
 import { formatDateTime, roleLabel } from '@/utils/format'
 
 const authStore = useAuthStore()
 
-const activeTab = ref('users')
-const users = ref<UserVO[]>([])
-const depts = ref<SysDept[]>([])
-const loadingUsers = ref(false)
+const deptTree = ref<DeptTreeVO[]>([])
 const loadingDepts = ref(false)
+const deptSearch = ref('')
+const selectedDeptId = ref<number | undefined>(undefined)
 
-const userFilter = reactive<{ keyword: string; deptId: number | undefined }>({
+const users = ref<UserVO[]>([])
+const loadingUsers = ref(false)
+const roles = ref<SysRole[]>([])
+
+const userFilter = reactive<{
+  keyword: string
+  roleCode: string | undefined
+  enabled: boolean | undefined
+}>({
   keyword: '',
-  deptId: undefined
+  roleCode: undefined,
+  enabled: undefined
 })
+
+const pagination = reactive({
+  pageNum: 1,
+  pageSize: 10,
+  total: 0
+})
+
+const deptTreeKeys = { value: 'id', label: 'deptName', children: 'children' }
 
 const userDrawerVisible = ref(false)
 const editingUserId = ref<number | null>(null)
@@ -284,52 +434,152 @@ const deptForm = reactive({
   sortOrder: 0
 })
 
+const defaultRoles: Array<{ roleCode: string; roleName: string }> = [
+  { roleCode: 'EMPLOYEE', roleName: '普通员工' },
+  { roleCode: 'MANAGER', roleName: '部门经理' },
+  { roleCode: 'FINANCE', roleName: '财务复核' },
+  { roleCode: 'ADMIN', roleName: '系统管理员' }
+]
+
+const roleOptions = computed(() => (roles.value.length > 0 ? roles.value : defaultRoles))
+
 const userColumns: PrimaryTableCol<UserVO>[] = [
-  { colKey: 'username', title: '用户名', width: 128, ellipsis: true },
-  { colKey: 'nickname', title: '姓名', width: 128, ellipsis: true },
-  { colKey: 'deptName', title: '所属部门', minWidth: 150, ellipsis: true },
-  { colKey: 'roleCode', title: '角色', width: 118 },
-  { colKey: 'email', title: '邮箱', minWidth: 170, ellipsis: true },
-  { colKey: 'enabled', title: '状态', width: 84 },
-  { colKey: 'createdAt', title: '创建时间', width: 156 },
-  { colKey: 'op', title: '操作', width: 180, fixed: 'right' }
+  { colKey: 'username', title: '用户名', width: 120, ellipsis: true },
+  { colKey: 'nickname', title: '姓名', width: 112, ellipsis: true },
+  { colKey: 'deptName', title: '所属部门', minWidth: 136, ellipsis: true },
+  { colKey: 'roleCode', title: '角色', width: 112 },
+  { colKey: 'enabled', title: '启用', width: 76 },
+  { colKey: 'lockStatus', title: '锁定状态', width: 146 },
+  { colKey: 'lastLogin', title: '最近登录 / IP', width: 164 },
+  { colKey: 'op', title: '操作', width: 176, fixed: 'right' }
 ]
 
-const deptColumns: PrimaryTableCol<SysDept>[] = [
-  { colKey: 'deptName', title: '部门名称', minWidth: 180, ellipsis: true },
-  { colKey: 'deptCode', title: '部门编码', width: 148, ellipsis: true },
-  { colKey: 'parentId', title: '上级部门', minWidth: 150, ellipsis: true },
-  { colKey: 'leaderName', title: '负责人', width: 120, ellipsis: true },
-  { colKey: 'sortOrder', title: '排序', width: 84, align: 'right' },
-  { colKey: 'op', title: '操作', width: 132, fixed: 'right' }
-]
+const totalDeptUsers = computed(() => {
+  const sum = (nodes: DeptTreeVO[]): number =>
+    nodes.reduce((acc, n) => acc + (n.userCount || 0) + (n.children ? sum(n.children) : 0), 0)
+  return sum(deptTree.value)
+})
 
-function deptName(parentId?: number) {
-  if (!parentId) return '顶级组织'
-  return depts.value.find((d) => d.id === parentId)?.deptName || `#${parentId}`
+function findDeptPath(nodes: DeptTreeVO[], targetId: number, trail: string[] = []): string[] | null {
+  for (const node of nodes) {
+    const next = [...trail, node.deptName]
+    if (node.id === targetId) return next
+    if (node.children?.length) {
+      const hit = findDeptPath(node.children, targetId, next)
+      if (hit) return hit
+    }
+  }
+  return null
 }
 
-async function loadDepts() {
+const selectedDeptBreadcrumb = computed(() => {
+  if (selectedDeptId.value === undefined) return '全部组织成员'
+  const path = findDeptPath(deptTree.value, selectedDeptId.value)
+  return path ? path.join(' / ') : `部门 #${selectedDeptId.value}`
+})
+
+const deptTreeFilter = computed(() => {
+  const q = deptSearch.value.trim().toLowerCase()
+  if (!q) return undefined
+  return (node: TreeNodeModel) => {
+    const d = node.data as DeptTreeVO
+    return (
+      (d.deptName || '').toLowerCase().includes(q) ||
+      (d.deptCode || '').toLowerCase().includes(q)
+    )
+  }
+})
+
+function pruneDeptBranch(nodes: DeptTreeVO[], excludeId: number | null): DeptTreeVO[] {
+  return nodes
+    .filter((n) => n.id !== excludeId)
+    .map((n) => ({
+      ...n,
+      children: n.children ? pruneDeptBranch(n.children, excludeId) : undefined
+    }))
+}
+
+const parentDeptOptions = computed<DeptTreeVO[]>(() => [
+  { id: 0, parentId: -1, deptName: '顶级组织（无上级）', deptCode: 'ROOT' },
+  ...pruneDeptBranch(deptTree.value, editingDeptId.value)
+])
+
+function roleNameByCode(code?: string) {
+  if (!code) return '-'
+  const found = roles.value.find((r) => r.roleCode === code)
+  return found ? found.roleName : roleLabel(code)
+}
+
+function roleTagTheme(code?: string): 'danger' | 'primary' | 'warning' | 'default' {
+  if (code === 'ADMIN') return 'danger'
+  if (code === 'MANAGER') return 'primary'
+  if (code === 'FINANCE') return 'warning'
+  return 'default'
+}
+
+async function loadDeptTree() {
   loadingDepts.value = true
   try {
-    const { data } = await request.get<ApiResult<SysDept[]>>('/admin/depts')
-    depts.value = data.data || []
+    const { data } = await request.get<ApiResult<DeptTreeVO[]>>('/admin/depts/tree')
+    deptTree.value = data.data || []
   } finally {
     loadingDepts.value = false
+  }
+}
+
+async function loadRoles() {
+  try {
+    const { data } = await request.get<ApiResult<SysRole[]>>('/admin/roles')
+    roles.value = data.data || []
+  } catch {
+    roles.value = []
   }
 }
 
 async function loadUsers() {
   loadingUsers.value = true
   try {
-    const params: Record<string, unknown> = {}
+    const params: Record<string, unknown> = {
+      pageNum: pagination.pageNum,
+      pageSize: pagination.pageSize
+    }
+    if (selectedDeptId.value !== undefined) params.deptId = selectedDeptId.value
     if (userFilter.keyword.trim()) params.keyword = userFilter.keyword.trim()
-    if (userFilter.deptId) params.deptId = userFilter.deptId
-    const { data } = await request.get<ApiResult<UserVO[]>>('/admin/users', { params })
-    users.value = data.data || []
+    if (userFilter.roleCode) params.roleCode = userFilter.roleCode
+    if (userFilter.enabled !== undefined) params.enabled = userFilter.enabled
+
+    const { data } = await request.get<ApiResult<PageResult<UserVO> | UserVO[]>>('/admin/users', { params })
+    const payload = data.data
+    if (Array.isArray(payload)) {
+      users.value = payload
+      pagination.total = payload.length
+    } else {
+      users.value = payload?.records || []
+      pagination.total = Number(payload?.total ?? 0)
+    }
   } finally {
     loadingUsers.value = false
   }
+}
+
+function resetAndLoadUsers() {
+  pagination.pageNum = 1
+  loadUsers()
+}
+
+function selectAllDepts() {
+  selectedDeptId.value = undefined
+  resetAndLoadUsers()
+}
+
+function onDeptActive(values: Array<TreeNodeValue>) {
+  const next = values.length > 0 ? Number(values[0]) : undefined
+  selectedDeptId.value = Number.isNaN(next) ? undefined : next
+  resetAndLoadUsers()
+}
+
+function firstDeptId(): number {
+  return deptTree.value[0]?.id || 1
 }
 
 function openUserDrawer(row?: UserVO) {
@@ -350,7 +600,7 @@ function openUserDrawer(row?: UserVO) {
     userForm.nickname = ''
     userForm.email = ''
     userForm.phone = ''
-    userForm.deptId = depts.value[0]?.id || 1
+    userForm.deptId = selectedDeptId.value ?? firstDeptId()
     userForm.roleCode = 'EMPLOYEE'
     userForm.enabled = true
   }
@@ -382,7 +632,7 @@ async function saveUser() {
       MessagePlugin.success('成员账号已创建')
     }
     userDrawerVisible.value = false
-    await loadUsers()
+    await Promise.all([loadUsers(), loadDeptTree()])
   } finally {
     savingUser.value = false
   }
@@ -401,6 +651,13 @@ async function toggleUserEnabled(row: UserVO, enabled: boolean) {
   MessagePlugin.success(enabled ? '账号已启用' : '账号已停用')
 }
 
+async function unlockUser(row: UserVO) {
+  await request.post(`/admin/users/${row.id}/unlock`)
+  row.locked = false
+  row.loginFailCount = 0
+  MessagePlugin.success(`账号 ${row.username} 已解锁`)
+}
+
 async function resetPassword(row: UserVO) {
   await request.post(`/admin/users/${row.id}/reset-password`, { password: '123456' })
   MessagePlugin.success(`已将 ${row.username} 的密码重置为 123456`)
@@ -409,24 +666,24 @@ async function resetPassword(row: UserVO) {
 async function deleteUser(id: number) {
   await request.delete(`/admin/users/${id}`)
   MessagePlugin.success('成员账号已删除')
-  await loadUsers()
+  await Promise.all([loadUsers(), loadDeptTree()])
 }
 
-function openDeptDrawer(row?: SysDept) {
+function openDeptDrawer(row?: DeptTreeVO, presetParentId?: number) {
   if (row) {
     editingDeptId.value = row.id
-    deptForm.parentId = row.parentId || 0
+    deptForm.parentId = row.parentId ?? 0
     deptForm.deptName = row.deptName
     deptForm.deptCode = row.deptCode
     deptForm.leaderName = row.leaderName || ''
-    deptForm.sortOrder = row.sortOrder || 0
+    deptForm.sortOrder = row.sortOrder ?? 0
   } else {
     editingDeptId.value = null
-    deptForm.parentId = depts.value[0]?.id || 0
+    deptForm.parentId = presetParentId ?? 0
     deptForm.deptName = ''
     deptForm.deptCode = ''
     deptForm.leaderName = ''
-    deptForm.sortOrder = depts.value.length + 1
+    deptForm.sortOrder = 0
   }
   deptDrawerVisible.value = true
 }
@@ -439,7 +696,7 @@ async function saveDept() {
   savingDept.value = true
   try {
     const payload = {
-      parentId: deptForm.parentId,
+      parentId: deptForm.parentId ?? 0,
       deptName: deptForm.deptName.trim(),
       deptCode: deptForm.deptCode.trim().toUpperCase(),
       leaderName: deptForm.leaderName.trim(),
@@ -453,7 +710,7 @@ async function saveDept() {
       MessagePlugin.success('部门已创建')
     }
     deptDrawerVisible.value = false
-    await loadDepts()
+    await loadDeptTree()
   } finally {
     savingDept.value = false
   }
@@ -462,24 +719,151 @@ async function saveDept() {
 async function deleteDept(id: number) {
   await request.delete(`/admin/depts/${id}`)
   MessagePlugin.success('部门已删除')
-  await loadDepts()
+  if (selectedDeptId.value === id) {
+    selectedDeptId.value = undefined
+  }
+  await Promise.all([loadDeptTree(), loadUsers()])
 }
 
 onMounted(async () => {
-  await loadDepts()
-  await loadUsers()
+  await Promise.all([loadDeptTree(), loadRoles(), loadUsers()])
 })
 </script>
 
 <style scoped>
-.tab-bar {
-  border-bottom: 1px solid var(--ys-border);
-  padding-bottom: 8px;
-  margin-bottom: 14px;
+.org-split {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
 }
 
-.clean-tabs :deep(.t-tabs__nav-container.t-is-top::after) {
-  display: none;
+.dept-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rail-search {
+  width: 100%;
+}
+
+.all-dept-btn {
+  width: 100%;
+  border: 1px solid var(--ys-border);
+  background: var(--ys-bg-subtle);
+  border-radius: var(--ys-radius-control);
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ys-ink-primary);
+  transition: border-color var(--ys-transition), background-color var(--ys-transition);
+}
+
+.all-dept-btn:hover {
+  border-color: var(--ys-border-strong);
+  background: #ffffff;
+}
+
+.all-dept-btn.active {
+  border-color: var(--ys-brand);
+  background: var(--ys-brand-soft);
+  color: var(--ys-brand);
+}
+
+.all-dept-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dept-tree-wrap {
+  max-height: calc(100vh - 280px);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.tree-node-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tree-node-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.dept-count-pill {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ys-bg-subtle);
+  border: 1px solid var(--ys-border);
+  color: var(--ys-ink-muted);
+  flex-shrink: 0;
+}
+
+.tree-node-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--ys-transition);
+}
+
+.dept-tree-wrap :deep(.t-tree__item:hover) .tree-node-ops,
+.dept-tree-wrap :deep(.t-tree__item:focus-within) .tree-node-ops {
+  opacity: 1;
+}
+
+.tree-op-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ys-ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.tree-op-btn:hover {
+  background: var(--ys-bg-subtle);
+  color: var(--ys-brand);
+}
+
+.tree-op-btn.danger:hover {
+  color: var(--ys-danger);
+}
+
+.user-panel {
+  min-width: 0;
+}
+
+.panel-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
 }
 
 .filter-bar {
@@ -490,6 +874,28 @@ onMounted(async () => {
   margin-bottom: 14px;
 }
 
+.lock-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+
+.time-cell {
+  font-size: 12px;
+  color: var(--ys-ink-muted);
+}
+
+.ip-cell {
+  font-size: 11.5px;
+  color: var(--ys-ink-secondary);
+}
+
 .op-actions {
   display: flex;
   align-items: center;
@@ -498,11 +904,6 @@ onMounted(async () => {
 
 .read-only-tag {
   font-size: 12px;
-  color: var(--ys-ink-muted);
-}
-
-.time-cell {
-  font-size: 12.5px;
   color: var(--ys-ink-muted);
 }
 
@@ -522,6 +923,15 @@ onMounted(async () => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .org-split {
+    grid-template-columns: 1fr;
+  }
+  .dept-tree-wrap {
+    max-height: 260px;
+  }
 }
 
 @media (max-width: 540px) {

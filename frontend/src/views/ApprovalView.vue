@@ -467,6 +467,7 @@ import { useAuthStore } from '@/stores/auth'
 import type {
   ApprovalTaskVO,
   OaApprovalOrder,
+  PageResult,
   ProcessDefinitionVO,
   ProcessTimelineVO,
   UserVO
@@ -816,8 +817,12 @@ async function exportCsv() {
 
 async function loadUsersForTransfer() {
   try {
-    const { data } = await request.get<ApiResult<UserVO[]>>('/admin/users')
-    users.value = (data.data || []).filter((u) => u.enabled && u.username !== authStore.user?.username)
+    const { data } = await request.get<ApiResult<PageResult<UserVO> | UserVO[]>>('/admin/users', {
+      params: { pageNum: 1, pageSize: 200 }
+    })
+    const payload = data.data
+    const list = Array.isArray(payload) ? payload : payload?.records || []
+    users.value = list.filter((u) => u.enabled && u.username !== authStore.user?.username)
   } catch {
     users.value = []
   }

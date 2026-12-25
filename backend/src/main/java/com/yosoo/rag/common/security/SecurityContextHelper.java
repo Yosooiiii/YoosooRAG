@@ -14,9 +14,17 @@ public final class SecurityContextHelper {
     }
 
     public static LoginUser getCurrentUser() {
+        LoginUser loginUser = getCurrentUserOrNull();
+        if (loginUser == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        return loginUser;
+    }
+
+    public static LoginUser getCurrentUserOrNull() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !(auth.getPrincipal() instanceof LoginUser loginUser)) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+            return null;
         }
         return loginUser;
     }

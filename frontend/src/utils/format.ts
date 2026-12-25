@@ -14,10 +14,22 @@ export function formatMoney(val?: number | string | null): string {
 }
 
 export function formatFileSize(bytes?: number | null): string {
-  if (!bytes || bytes <= 0) return '-'
+  if (bytes === undefined || bytes === null || bytes < 0) return '-'
+  if (bytes === 0) return '0 B'
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+export function dataScopeLabel(scope?: string): string {
+  const map: Record<string, string> = {
+    ALL: '全部数据',
+    DEPT_AND_CHILD: '本部门及以下',
+    DEPT: '仅本部门',
+    SELF: '仅本人'
+  }
+  return scope ? map[scope] || scope : '-'
 }
 
 export function roleLabel(role?: string): string {

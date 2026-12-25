@@ -12,13 +12,20 @@ import java.time.LocalDateTime;
 public class SysAuditLog {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String traceId;
     private Long operatorId;
     private String operator;
     private String roleCode;
     private String module;
     private String action;
     private String targetId;
+    private String httpMethod;
+    private String requestUri;
+    private String clientIp;
+    private String requestParams;
+    private Long costMs;
     private String detail;
     private String status;
+    private String errorMsg;
     private LocalDateTime createdAt;
 }

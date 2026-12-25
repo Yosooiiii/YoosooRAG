@@ -1,5 +1,7 @@
 package com.yosoo.rag.module.oa.controller;
 
+import com.yosoo.rag.common.annotation.AuditLog;
+import com.yosoo.rag.common.annotation.PreventDuplicate;
 import com.yosoo.rag.common.api.Result;
 import com.yosoo.rag.common.security.SecurityContextHelper;
 import com.yosoo.rag.module.oa.dto.ApprovalTaskVO;
@@ -33,6 +35,8 @@ public class OaApprovalController {
     private final OaApprovalService approvalService;
 
     @Operation(summary = "发起审批单（支持差旅报销 / 请假 / 采购 / 合同用印）")
+    @PreventDuplicate(seconds = 3)
+    @AuditLog(module = "OA", action = "SUBMIT_ORDER")
     @PostMapping
     public Result<OaApprovalOrder> submit(@Valid @RequestBody SubmitApprovalRequest request) {
         return Result.ok(approvalService.submitOrder(request, SecurityContextHelper.getCurrentUser()));
@@ -79,6 +83,8 @@ public class OaApprovalController {
     }
 
     @Operation(summary = "办理审批任务（同意 / 驳回）")
+    @PreventDuplicate(seconds = 3)
+    @AuditLog(module = "OA", action = "COMPLETE_TASK")
     @PostMapping("/tasks/{taskId}/complete")
     public Result<OaApprovalOrder> complete(@PathVariable String taskId,
                                             @Valid @RequestBody CompleteTaskRequest request) {

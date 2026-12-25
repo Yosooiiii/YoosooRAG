@@ -22,6 +22,10 @@ public class SysUser {
     private Long deptId;
     private String roleCode;
     private Boolean enabled;
+    private Integer loginFailCount;
+    private LocalDateTime lockedUntil;
+    private LocalDateTime lastLoginAt;
+    private String lastLoginIp;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

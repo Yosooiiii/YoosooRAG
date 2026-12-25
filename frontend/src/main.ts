@@ -5,9 +5,11 @@ import 'tdesign-vue-next/es/style/index.css'
 import './styles/tokens.css'
 import App from './App.vue'
 import router from './router'
+import { permDirective } from './directives/perm'
 
 const app = createApp(App)
 app.use(createPinia())
 app.use(router)
 app.use(TDesign)
+app.directive('perm', permDirective)
 app.mount('#app')

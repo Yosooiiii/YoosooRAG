@@ -3,12 +3,8 @@ package com.yosoo.rag.common.api;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import org.slf4j.MDC;
 
-/**
- * 统一 REST 响应包装类
- * <p>
- * 所有 Controller 接口均返回 Result<T>，保证前后端契约一致。
- */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -18,9 +14,15 @@ public class Result<T> {
     private String message;
     private T data;
     private long timestamp;
+    private String traceId;
+
+    public Result(int code, String message, T data, long timestamp) {
+        this(code, message, data, timestamp, MDC.get("traceId"));
+    }
 
     public static <T> Result<T> ok(T data) {
-        return new Result<>(ErrorCode.SUCCESS.getCode(), ErrorCode.SUCCESS.getMessage(), data, System.currentTimeMillis());
+        return new Result<>(ErrorCode.SUCCESS.getCode(), ErrorCode.SUCCESS.getMessage(),
+                data, System.currentTimeMillis(), MDC.get("traceId"));
     }
 
     public static Result<Void> ok() {
@@ -28,10 +30,11 @@ public class Result<T> {
     }
 
     public static <T> Result<T> fail(ErrorCode errorCode) {
-        return new Result<>(errorCode.getCode(), errorCode.getMessage(), null, System.currentTimeMillis());
+        return new Result<>(errorCode.getCode(), errorCode.getMessage(),
+                null, System.currentTimeMillis(), MDC.get("traceId"));
     }
 
     public static <T> Result<T> fail(int code, String message) {
-        return new Result<>(code, message, null, System.currentTimeMillis());
+        return new Result<>(code, message, null, System.currentTimeMillis(), MDC.get("traceId"));
     }
 }

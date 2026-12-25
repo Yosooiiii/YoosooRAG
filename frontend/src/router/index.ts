@@ -7,7 +7,11 @@ import RagChatView from '@/views/RagChatView.vue'
 import DocStudioView from '@/views/DocStudioView.vue'
 import ApprovalView from '@/views/ApprovalView.vue'
 import OrgAdminView from '@/views/OrgAdminView.vue'
+import RoleAdminView from '@/views/RoleAdminView.vue'
+import MenuAdminView from '@/views/MenuAdminView.vue'
+import DictAdminView from '@/views/DictAdminView.vue'
 import SettingsView from '@/views/SettingsView.vue'
+import StorageFileView from '@/views/StorageFileView.vue'
 import AuditLogView from '@/views/AuditLogView.vue'
 
 const router = createRouter({
@@ -24,9 +28,13 @@ const router = createRouter({
         { path: 'chat', name: 'RagChat', component: RagChatView, meta: { title: 'AI 制度问答' } },
         { path: 'doc-studio', name: 'DocStudio', component: DocStudioView, meta: { title: 'AI 公文与合规' } },
         { path: 'approvals', name: 'Approvals', component: ApprovalView, meta: { title: 'OA 审批中心' } },
-        { path: 'admin/org', name: 'OrgAdmin', component: OrgAdminView, meta: { title: '组织与用户' } },
-        { path: 'settings', name: 'Settings', component: SettingsView, meta: { title: 'AI 与制度配置' } },
-        { path: 'admin/audit', name: 'AuditLog', component: AuditLogView, meta: { title: '审计日志' } }
+        { path: 'admin/org', name: 'OrgAdmin', component: OrgAdminView, meta: { title: '用户与部门' } },
+        { path: 'admin/roles', name: 'RoleAdmin', component: RoleAdminView, meta: { title: '角色权限' } },
+        { path: 'admin/menus', name: 'MenuAdmin', component: MenuAdminView, meta: { title: '菜单管理' } },
+        { path: 'admin/dicts', name: 'DictAdmin', component: DictAdminView, meta: { title: '数据字典' } },
+        { path: 'settings', name: 'Settings', component: SettingsView, meta: { title: '参数与 AI 配置' } },
+        { path: 'admin/storage', name: 'StorageFile', component: StorageFileView, meta: { title: '存储与文件' } },
+        { path: 'admin/audit', name: 'AuditLog', component: AuditLogView, meta: { title: '操作审计日志' } }
       ]
     }
   ]

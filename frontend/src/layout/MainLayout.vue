@@ -47,18 +47,37 @@
           </t-menu-item>
         </t-menu-group>
 
-        <t-menu-group title="系统治理">
+        <t-menu-group title="系统管理">
           <t-menu-item value="/admin/org">
             <template #icon><UsergroupIcon /></template>
-            组织与用户
+            用户与部门
+          </t-menu-item>
+          <t-menu-item value="/admin/roles">
+            <template #icon><UserSafetyIcon /></template>
+            角色权限
+          </t-menu-item>
+          <t-menu-item value="/admin/menus">
+            <template #icon><MenuApplicationIcon /></template>
+            菜单管理
+          </t-menu-item>
+          <t-menu-item value="/admin/dicts">
+            <template #icon><CatalogIcon /></template>
+            数据字典
           </t-menu-item>
           <t-menu-item value="/settings">
             <template #icon><AdjustmentIcon /></template>
-            AI 与制度配置
+            参数与 AI 配置
           </t-menu-item>
+          <t-menu-item value="/admin/storage">
+            <template #icon><HardDiskStorageIcon /></template>
+            存储与文件
+          </t-menu-item>
+        </t-menu-group>
+
+        <t-menu-group title="系统监控">
           <t-menu-item value="/admin/audit">
             <template #icon><HistoryIcon /></template>
-            审计日志
+            操作审计日志
           </t-menu-item>
         </t-menu-group>
       </t-menu>
@@ -283,18 +302,22 @@ import { MessagePlugin, type MenuValue } from 'tdesign-vue-next'
 import {
   AdjustmentIcon,
   BookOpenIcon,
+  CatalogIcon,
   ChatMessageIcon,
   CheckDoubleIcon,
   DashboardIcon,
   FileEditIcon,
+  HardDiskStorageIcon,
   HistoryIcon,
   LogoutIcon,
+  MenuApplicationIcon,
   MenuFoldIcon,
   MenuUnfoldIcon,
   NotificationIcon,
   SearchIcon,
   TaskCheckedIcon,
   UserIcon,
+  UserSafetyIcon,
   UsergroupIcon
 } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
@@ -349,9 +372,13 @@ const allCommands: CommandItem[] = [
   { id: 'nav-chat', group: '页面跳转', label: 'AI 制度问答', desc: 'ACL 权限隔离多轮对话与 Prompt 模板库', keywords: 'wenda chat rag prompt', action: () => router.push('/chat') },
   { id: 'nav-doc', group: '页面跳转', label: 'AI 公文与合规', desc: 'AI 起草通知制度、法务合规审查与一键入库', keywords: 'gongwen hegui doc studio review', action: () => router.push('/doc-studio') },
   { id: 'nav-oa', group: '页面跳转', label: 'OA 审批中心', desc: '待办批量办理、流转时间轴与流程定义', keywords: 'shenpi oa flowable task', action: () => router.push('/approvals') },
-  { id: 'nav-org', group: '页面跳转', label: '组织与用户', desc: '部门架构、角色权限与成员管理', keywords: 'zuzhi yonghu org user dept', action: () => router.push('/admin/org') },
-  { id: 'nav-set', group: '页面跳转', label: 'AI 与制度配置', desc: 'RAG 参数、模型提示词与差旅合规阈值', keywords: 'peizhi settings config', action: () => router.push('/settings') },
-  { id: 'nav-audit', group: '页面跳转', label: '审计日志', desc: '全链路安全与操作留痕记录', keywords: 'shenji rizhi audit log', action: () => router.push('/admin/audit') }
+  { id: 'nav-org', group: '系统管理', label: '用户与部门', desc: '企业组织树、部门架构与成员管理', keywords: 'zuzhi yonghu bumen org user dept tree', action: () => router.push('/admin/org') },
+  { id: 'nav-roles', group: '系统管理', label: '角色权限', desc: 'RBAC 角色维护、数据范围与菜单授权', keywords: 'juese quanxian role rbac menu permission', action: () => router.push('/admin/roles') },
+  { id: 'nav-menus', group: '系统管理', label: '菜单管理', desc: '目录、路由菜单与按钮权限标识树', keywords: 'caidan quanxian menu tree button perms', action: () => router.push('/admin/menus') },
+  { id: 'nav-dicts', group: '系统管理', label: '数据字典', desc: '全局业务字典类型与标签样式维护', keywords: 'zidian shuju dict type data tag', action: () => router.push('/admin/dicts') },
+  { id: 'nav-set', group: '系统管理', label: '参数与 AI 配置', desc: '安全、存储、RAG 参数、模型提示词与合规阈值', keywords: 'peizhi settings config security rag ai policy', action: () => router.push('/settings') },
+  { id: 'nav-storage', group: '系统管理', label: '存储与文件', desc: '本地/MinIO/OSS/COS 存储引擎与文件台账', keywords: 'cunchu wenjian storage minio oss cos file upload', action: () => router.push('/admin/storage') },
+  { id: 'nav-audit', group: '系统监控', label: '操作审计日志', desc: '全链路 TraceId 审计与请求参数溯源', keywords: 'shenji rizhi audit log traceId monitor', action: () => router.push('/admin/audit') }
 ]
 
 const filteredCommands = computed(() => {
@@ -544,8 +571,8 @@ async function savePassword() {
   }
 }
 
-function handleLogout() {
-  authStore.logout()
+async function handleLogout() {
+  await authStore.logout()
   router.push('/login')
 }
 
@@ -553,6 +580,7 @@ onMounted(() => {
   handleResize()
   window.addEventListener('resize', handleResize)
   window.addEventListener('keydown', handleGlobalKeydown)
+  authStore.refreshMenus().catch(() => {})
   fetchUnreadCount()
   unreadTimer = window.setInterval(fetchUnreadCount, 30000)
 })

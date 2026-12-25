@@ -3,6 +3,8 @@ package com.yosoo.rag.module.system.dto;
 import lombok.Builder;
 import lombok.Data;
 
+import java.util.Set;
+
 @Data
 @Builder
 public class LoginResponse {
@@ -16,4 +18,5 @@ public class LoginResponse {
     private Long deptId;
     private String deptName;
     private String roleCode;
+    private Set<String> permissions;
 }

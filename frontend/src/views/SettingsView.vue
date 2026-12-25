@@ -3,18 +3,23 @@
     <section class="ys-surface-pad">
       <div class="ys-toolbar tab-bar">
         <t-tabs v-model="activeTab" class="clean-tabs">
-          <t-tab-panel value="system" label="AI 与制度参数配置" />
+          <t-tab-panel value="system" label="系统参数与 AI 配置" />
           <t-tab-panel value="account" label="个人资料与密码" />
         </t-tabs>
 
-        <t-button
-          v-if="activeTab === 'system' && authStore.isAdmin"
-          theme="primary"
-          :loading="savingConfigs"
-          @click="saveAllConfigs"
-        >
-          保存全部参数
-        </t-button>
+        <div v-if="activeTab === 'system' && authStore.isAdmin" class="ys-toolbar-group">
+          <t-button variant="outline" :loading="refreshingCache" @click="refreshConfigCache">
+            <template #icon><RefreshIcon /></template>
+            刷新缓存
+          </t-button>
+          <t-button variant="outline" @click="openCreateDrawer">
+            <template #icon><AddIcon /></template>
+            新增参数
+          </t-button>
+          <t-button theme="primary" :loading="savingConfigs" @click="saveAllConfigs">
+            保存全部参数
+          </t-button>
+        </div>
       </div>
 
       <template v-if="activeTab === 'system'">
@@ -22,7 +27,7 @@
           v-if="!authStore.isAdmin"
           theme="info"
           class="mb-14"
-          message="您当前处于只读视图，修改 RAG 切片参数、大模型温度或差旅报销阈值需使用管理员账号。"
+          message="您当前处于只读视图，修改安全策略、文件限制、RAG 参数或差旅报销阈值需使用管理员账号。"
         />
 
         <t-skeleton v-if="loadingConfigs" animation="flashed" :row-col="[{ height: '100px' }, { height: '100px' }]" />
@@ -37,12 +42,21 @@
             <div class="config-rows">
               <div v-for="cfg in grp.items" :key="cfg.configKey" class="config-row">
                 <div class="config-meta">
-                  <div class="config-title">{{ cfg.description || cfg.configKey }}</div>
+                  <div class="config-title-line">
+                    <span class="config-title">{{ cfg.description || cfg.configKey }}</span>
+                    <t-popconfirm
+                      v-if="authStore.isAdmin && cfg.configGroup === 'CUSTOM'"
+                      :content="`确认删除自定义参数「${cfg.configKey}」？`"
+                      @confirm="deleteConfig(cfg)"
+                    >
+                      <t-link theme="danger" size="small" hover="color">删除</t-link>
+                    </t-popconfirm>
+                  </div>
                   <div class="mono config-key">{{ cfg.configKey }}</div>
                 </div>
                 <div class="config-control">
                   <t-textarea
-                    v-if="cfg.configKey.includes('prompt')"
+                    v-if="cfg.configKey.includes('prompt') || (draftValues[cfg.configKey] || '').length > 90"
                     v-model="draftValues[cfg.configKey]"
                     :disabled="!authStore.isAdmin"
                     :autosize="{ minRows: 3, maxRows: 6 }"
@@ -103,12 +117,49 @@
         </div>
       </template>
     </section>
+
+    <t-drawer
+      v-model:visible="createDrawerVisible"
+      header="新增系统参数"
+      size="440px"
+      :close-btn="true"
+    >
+      <t-form label-align="top" class="drawer-form">
+        <t-form-item label="参数分组">
+          <t-select v-model="newConfigForm.configGroup">
+            <t-option value="CUSTOM" label="自定义扩展 (CUSTOM)" />
+            <t-option value="SECURITY" label="安全与认证策略 (SECURITY)" />
+            <t-option value="FILE" label="文件与存储限制 (FILE)" />
+            <t-option value="RAG" label="RAG 检索与切片 (RAG)" />
+            <t-option value="AI" label="AI 模型推理 (AI)" />
+            <t-option value="POLICY" label="OA 合规制度阈值 (POLICY)" />
+          </t-select>
+        </t-form-item>
+        <t-form-item label="参数键名 (Key)">
+          <t-input v-model="newConfigForm.configKey" placeholder="如 custom.feature.timeout_ms" />
+        </t-form-item>
+        <t-form-item label="参数值 (Value)">
+          <t-textarea v-model="newConfigForm.configValue" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="请输入参数值" />
+        </t-form-item>
+        <t-form-item label="参数说明">
+          <t-input v-model="newConfigForm.description" placeholder="简述该参数的业务含义" />
+        </t-form-item>
+      </t-form>
+
+      <template #footer>
+        <div class="drawer-footer">
+          <t-button variant="outline" @click="createDrawerVisible = false">取消</t-button>
+          <t-button theme="primary" :loading="creatingConfig" @click="createConfig">创建参数</t-button>
+        </div>
+      </template>
+    </t-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { AddIcon, RefreshIcon } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
 import type { SysConfig, UserVO } from '@/types/api'
@@ -118,8 +169,18 @@ const authStore = useAuthStore()
 const activeTab = ref('system')
 const loadingConfigs = ref(false)
 const savingConfigs = ref(false)
+const refreshingCache = ref(false)
 const configs = ref<SysConfig[]>([])
 const draftValues = reactive<Record<string, string>>({})
+
+const createDrawerVisible = ref(false)
+const creatingConfig = ref(false)
+const newConfigForm = reactive({
+  configGroup: 'CUSTOM',
+  configKey: '',
+  configValue: '',
+  description: ''
+})
 
 const savingProfile = ref(false)
 const savingPwd = ref(false)
@@ -127,15 +188,18 @@ const profileForm = reactive({ nickname: '', email: '', phone: '' })
 const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
 
 const groupMeta: Record<string, { title: string; desc: string; order: number }> = {
-  RAG: { title: 'RAG 检索与切片引擎', desc: '控制召回数量、默认切片窗口与上下文重叠长度', order: 1 },
-  AI: { title: 'AI 模型推理配置', desc: '控制大模型生成温度与企业问答系统提示词', order: 2 },
-  POLICY: { title: 'OA 合规预审制度阈值', desc: '动态生效于 Flowable AI 合规预审与规则兜底引擎', order: 3 }
+  SECURITY: { title: '安全与认证策略', desc: '登录失败锁定阈值、锁定时长、密码复杂度与会话有效期', order: 1 },
+  FILE: { title: '文件与存储限制', desc: '单文件上传上限、允许扩展名白名单与归档策略', order: 2 },
+  RAG: { title: 'RAG 检索与切片引擎', desc: '控制召回数量、默认切片窗口与上下文重叠长度', order: 3 },
+  AI: { title: 'AI 模型推理配置', desc: '控制大模型生成温度与企业问答系统提示词', order: 4 },
+  POLICY: { title: 'OA 合规预审制度阈值', desc: '动态生效于 Flowable AI 合规预审与规则兜底引擎', order: 5 },
+  CUSTOM: { title: '自定义扩展参数', desc: '管理员按需添加的业务扩展键值配置', order: 6 }
 }
 
 const groupedConfigs = computed(() => {
   const map = new Map<string, SysConfig[]>()
   for (const cfg of configs.value) {
-    const g = cfg.configGroup || 'AI'
+    const g = cfg.configGroup || 'CUSTOM'
     if (!map.has(g)) map.set(g, [])
     map.get(g)!.push(cfg)
   }
@@ -176,6 +240,52 @@ async function saveAllConfigs() {
   } finally {
     savingConfigs.value = false
   }
+}
+
+async function refreshConfigCache() {
+  refreshingCache.value = true
+  try {
+    await request.post('/admin/configs/refresh-cache')
+    await loadConfigs()
+    MessagePlugin.success('系统参数缓存已刷新')
+  } finally {
+    refreshingCache.value = false
+  }
+}
+
+function openCreateDrawer() {
+  newConfigForm.configGroup = 'CUSTOM'
+  newConfigForm.configKey = ''
+  newConfigForm.configValue = ''
+  newConfigForm.description = ''
+  createDrawerVisible.value = true
+}
+
+async function createConfig() {
+  if (!newConfigForm.configKey.trim()) {
+    MessagePlugin.warning('请填写参数键名')
+    return
+  }
+  creatingConfig.value = true
+  try {
+    await request.post('/admin/configs', {
+      configGroup: newConfigForm.configGroup,
+      configKey: newConfigForm.configKey.trim(),
+      configValue: newConfigForm.configValue,
+      description: newConfigForm.description.trim()
+    })
+    MessagePlugin.success('参数已新增')
+    createDrawerVisible.value = false
+    await loadConfigs()
+  } finally {
+    creatingConfig.value = false
+  }
+}
+
+async function deleteConfig(cfg: SysConfig) {
+  await request.delete(`/admin/configs/${cfg.id}`)
+  MessagePlugin.success(`参数「${cfg.configKey}」已删除`)
+  await loadConfigs()
 }
 
 async function loadMe() {
@@ -255,7 +365,7 @@ onMounted(async () => {
 .config-groups {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
 }
 
 .config-group {
@@ -305,11 +415,18 @@ onMounted(async () => {
   border-bottom: none;
 }
 
+.config-title-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
 .config-title {
   font-size: 13.5px;
   font-weight: 500;
   color: var(--ys-ink-primary);
-  margin-bottom: 3px;
 }
 
 .config-key {
@@ -335,6 +452,18 @@ onMounted(async () => {
   font-size: 15px;
   font-weight: 600;
   color: var(--ys-ink-primary);
+}
+
+.drawer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.drawer-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 @media (max-width: 820px) {

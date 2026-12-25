@@ -1,5 +1,6 @@
 package com.yosoo.rag.module.rag.controller;
 
+import com.yosoo.rag.common.annotation.RateLimit;
 import com.yosoo.rag.common.api.Result;
 import com.yosoo.rag.common.security.SecurityContextHelper;
 import com.yosoo.rag.module.rag.dto.*;
@@ -60,18 +61,21 @@ public class RagChatController {
     }
 
     @Operation(summary = "同步制度问答（含多轮记忆与来源溯源）")
+    @RateLimit(key = "rag:chat", permitsPerMinute = 20)
     @PostMapping("/chat")
     public Result<RagChatResponse> chat(@Valid @RequestBody RagChatRequest request) {
         return Result.ok(ragChatService.chat(request, SecurityContextHelper.getCurrentUser()));
     }
 
     @Operation(summary = "SSE 流式制度问答（session -> citations -> message -> done）")
+    @RateLimit(key = "rag:stream", permitsPerMinute = 20)
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamChat(@Valid @RequestBody RagChatRequest request) {
         return ragChatService.streamChat(request, SecurityContextHelper.getCurrentUser());
     }
 
     @Operation(summary = "从自然语言描述中抽取结构化 OA 审批单草稿")
+    @RateLimit(key = "rag:extract", permitsPerMinute = 15)
     @PostMapping("/chat/extract-oa")
     public Result<OaDraftExtractVO> extractOaDraft(@Valid @RequestBody OaDraftExtractRequest request) {
         return Result.ok(ragChatService.extractOaDraft(request.getPrompt(), SecurityContextHelper.getCurrentUser()));
