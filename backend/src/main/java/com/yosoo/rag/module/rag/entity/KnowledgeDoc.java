@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Data
@@ -18,6 +19,11 @@ public class KnowledgeDoc {
     private String fileName;
     private String fileType;
     private Long fileSize;
+    private String fileHash;
+    private String version;
+    private String effectiveStatus;
+    private LocalDate effectiveDate;
+    private LocalDate expiryDate;
     private Long deptId;
     private String visibility;
     private String securityLvl;

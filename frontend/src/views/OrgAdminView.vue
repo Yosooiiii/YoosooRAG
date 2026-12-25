@@ -117,15 +117,24 @@
             <h2 class="ys-section-title">{{ selectedDeptBreadcrumb }}</h2>
             <span class="ys-section-sub tabular-nums">共 {{ pagination.total }} 名成员</span>
           </div>
-          <t-button
-            v-if="authStore.isAdmin"
-            v-perm="'sys:user:edit'"
-            theme="primary"
-            @click="openUserDrawer()"
-          >
-            <template #icon><AddIcon /></template>
-            新增成员
-          </t-button>
+          <div v-if="authStore.isAdmin" class="ys-toolbar-group">
+            <t-button
+              v-perm="'sys:user:edit'"
+              variant="outline"
+              @click="openImportDrawer"
+            >
+              <template #icon><UploadIcon /></template>
+              批量导入
+            </t-button>
+            <t-button
+              v-perm="'sys:user:edit'"
+              theme="primary"
+              @click="openUserDrawer()"
+            >
+              <template #icon><AddIcon /></template>
+              新增成员
+            </t-button>
+          </div>
         </div>
 
         <div class="filter-bar">
@@ -359,6 +368,63 @@
         </div>
       </template>
     </t-drawer>
+
+    <t-drawer
+      v-model:visible="importDrawerVisible"
+      header="批量导入企业成员"
+      size="480px"
+      :close-btn="true"
+    >
+      <div class="import-wrap">
+        <div class="import-step">
+          <span class="import-step-title">1. 下载标准 CSV 导入模板</span>
+          <p class="import-step-desc">按模板列格式填写用户名、姓名、部门编码、角色编码、邮箱与手机号。</p>
+          <t-button variant="outline" size="small" :loading="downloadingTemplate" @click="downloadImportTemplate">
+            <template #icon><DownloadIcon /></template>
+            下载 CSV 导入模板
+          </t-button>
+        </div>
+
+        <div class="import-step">
+          <span class="import-step-title">2. 上传 CSV 文件执行导入</span>
+          <div class="csv-dropzone" @click="csvInputRef?.click()">
+            <input
+              ref="csvInputRef"
+              type="file"
+              accept=".csv,text/csv"
+              class="hidden-file"
+              @change="onCsvSelected"
+            />
+            <UploadIcon size="20px" class="drop-icon" />
+            <strong v-if="importFile">{{ importFile.name }}</strong>
+            <strong v-else>点击选择 CSV 文件</strong>
+            <span class="import-step-desc">仅支持 UTF-8 编码的 .csv 文件</span>
+          </div>
+        </div>
+
+        <div v-if="importResult" class="import-result">
+          <t-alert
+            :theme="importResult.errors?.length ? 'warning' : 'success'"
+            :message="`导入完成：成功 ${importResult.imported} 条 / 跳过 ${importResult.skipped} 条`"
+          />
+          <div v-if="importResult.errors?.length" class="import-errors">
+            <div class="import-errors-title">异常行明细 ({{ importResult.errors.length }})</div>
+            <ul class="import-errors-list">
+              <li v-for="(err, idx) in importResult.errors" :key="idx" class="mono">{{ err }}</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="drawer-footer">
+          <t-button variant="outline" @click="importDrawerVisible = false">关闭</t-button>
+          <t-button theme="primary" :loading="importingUsers" :disabled="!importFile" @click="submitImportCsv">
+            开始导入
+          </t-button>
+        </div>
+      </template>
+    </t-drawer>
   </div>
 </template>
 
@@ -368,16 +434,18 @@ import { MessagePlugin, type PrimaryTableCol, type TreeNodeModel, type TreeNodeV
 import {
   AddIcon,
   DeleteIcon,
+  DownloadIcon,
   EditIcon,
   FolderIcon,
   LockOnIcon,
   RefreshIcon,
   SearchIcon,
+  UploadIcon,
   UsergroupIcon
 } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
-import type { DeptTreeVO, PageResult, SysRole, UserVO } from '@/types/api'
+import type { DeptTreeVO, PageResult, SysRole, UserImportResultVO, UserVO } from '@/types/api'
 import { formatDateTime, roleLabel } from '@/utils/format'
 
 const authStore = useAuthStore()
@@ -433,6 +501,13 @@ const deptForm = reactive({
   leaderName: '',
   sortOrder: 0
 })
+
+const importDrawerVisible = ref(false)
+const downloadingTemplate = ref(false)
+const importingUsers = ref(false)
+const csvInputRef = ref<HTMLInputElement | null>(null)
+const importFile = ref<File | null>(null)
+const importResult = ref<UserImportResultVO | null>(null)
 
 const defaultRoles: Array<{ roleCode: string; roleName: string }> = [
   { roleCode: 'EMPLOYEE', roleName: '普通员工' },
@@ -725,6 +800,58 @@ async function deleteDept(id: number) {
   await Promise.all([loadDeptTree(), loadUsers()])
 }
 
+function openImportDrawer() {
+  importFile.value = null
+  importResult.value = null
+  importDrawerVisible.value = true
+}
+
+function onCsvSelected(e: Event) {
+  const input = e.target as HTMLInputElement
+  importFile.value = input.files?.[0] || null
+  importResult.value = null
+  input.value = ''
+}
+
+async function downloadImportTemplate() {
+  downloadingTemplate.value = true
+  try {
+    const res = await request.get('/admin/users/import-template', { responseType: 'blob' })
+    const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'user-import-template.csv'
+    a.click()
+    URL.revokeObjectURL(url)
+    MessagePlugin.success('模板下载已开始')
+  } finally {
+    downloadingTemplate.value = false
+  }
+}
+
+async function submitImportCsv() {
+  if (!importFile.value) {
+    MessagePlugin.warning('请先选择 CSV 文件')
+    return
+  }
+  importingUsers.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', importFile.value)
+    const { data } = await request.post<ApiResult<UserImportResultVO>>('/admin/users/import', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    importResult.value = data.data
+    MessagePlugin.success(`导入完成：成功 ${data.data.imported} 条，跳过 ${data.data.skipped} 条`)
+    if (data.data.imported > 0) {
+      await Promise.all([loadUsers(), loadDeptTree()])
+    }
+  } finally {
+    importingUsers.value = false
+  }
+}
+
 onMounted(async () => {
   await Promise.all([loadDeptTree(), loadRoles(), loadUsers()])
 })
@@ -952,6 +1079,91 @@ onMounted(async () => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.import-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.import-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.import-step-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ys-ink-primary);
+}
+
+.import-step-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ys-ink-muted);
+}
+
+.csv-dropzone {
+  width: 100%;
+  border: 1px dashed var(--ys-border-strong);
+  border-radius: 8px;
+  background: var(--ys-bg-subtle);
+  padding: 20px 16px;
+  text-align: center;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ys-ink-primary);
+  transition: border-color var(--ys-transition), background-color var(--ys-transition);
+}
+
+.csv-dropzone:hover {
+  border-color: var(--ys-brand);
+  background: var(--ys-brand-soft);
+}
+
+.hidden-file {
+  display: none;
+}
+
+.drop-icon {
+  color: var(--ys-brand);
+}
+
+.import-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.import-errors {
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--ys-bg-subtle);
+}
+
+.import-errors-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ys-danger);
+  margin-bottom: 6px;
+}
+
+.import-errors-list {
+  margin: 0;
+  padding-left: 18px;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ys-ink-secondary);
 }
 
 @media (max-width: 900px) {

@@ -3,6 +3,7 @@ package com.yosoo.rag.module.oa.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yosoo.rag.common.config.YosooProperties;
 import com.yosoo.rag.common.security.LoginUser;
+import com.yosoo.rag.module.agent.service.LlmProviderService;
 import com.yosoo.rag.module.monitor.service.AiQueryLogService;
 import com.yosoo.rag.module.oa.dto.AiWorkflowGenerateRequest;
 import com.yosoo.rag.module.oa.dto.AiWorkflowGenerateResponse;
@@ -65,6 +66,7 @@ public class AiWorkflowGeneratorService {
     private final ObjectMapper objectMapper;
     private final YosooProperties properties;
     private final ObjectProvider<ChatClient.Builder> chatClientBuilderProvider;
+    private final ObjectProvider<LlmProviderService> llmProviderServiceProvider;
     private final ObjectProvider<AiQueryLogService> aiQueryLogServiceProvider;
 
     public AiWorkflowGenerateResponse generate(AiWorkflowGenerateRequest req, LoginUser user) {
@@ -74,7 +76,7 @@ public class AiWorkflowGeneratorService {
 
         if (!properties.getAi().isMockEnabled()) {
             try {
-                ChatClient chatClient = chatClientBuilderProvider.getObject().build();
+                ChatClient chatClient = resolveChatClient();
                 String userPrompt = (hintBizType != null ? "业务类型偏好：" + hintBizType + "\n" : "")
                         + "流程需求描述：\n" + prompt;
                 String raw = chatClient.prompt()
@@ -99,6 +101,14 @@ public class AiWorkflowGeneratorService {
         recordAiLog(user, prompt, fallback.getName() + ": " + fallback.getExplanation(),
                 System.currentTimeMillis() - startMs, "SUCCESS", null);
         return fallback;
+    }
+
+    private ChatClient resolveChatClient() {
+        LlmProviderService providerSvc = llmProviderServiceProvider.getIfAvailable();
+        if (providerSvc != null) {
+            return providerSvc.buildChatClient(null, null, null, null);
+        }
+        return chatClientBuilderProvider.getObject().build();
     }
 
     private AiWorkflowGenerateResponse parseAndValidate(String raw, String hintBizType) throws Exception {

@@ -11,6 +11,7 @@ import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.common.util.MaskingUtil;
 import com.yosoo.rag.module.agent.entity.AiAgent;
 import com.yosoo.rag.module.agent.service.AiAgentService;
+import com.yosoo.rag.module.agent.service.LlmProviderService;
 import com.yosoo.rag.module.rag.dto.*;
 import com.yosoo.rag.module.rag.entity.RagMessage;
 import com.yosoo.rag.module.rag.entity.RagPromptTemplate;
@@ -73,6 +74,7 @@ public class RagChatService {
     private final ObjectMapper objectMapper;
     private final ObjectProvider<AiQueryLogService> aiQueryLogProvider;
     private final ObjectProvider<AiAgentService> aiAgentServiceProvider;
+    private final ObjectProvider<LlmProviderService> llmProviderServiceProvider;
 
     public void logAiQuery(LoginUser user, String scene, String question, String answer,
                            List<RagCitation> citations, long startMs, String status, String errorMsg) {
@@ -338,8 +340,9 @@ public class RagChatService {
         List<Message> history = loadRecentHistory(session.getId());
         saveMessage(session.getId(), "user", request.getQuestion(), null);
 
+        String retrievalQuery = buildContextualRetrievalQuery(request.getQuestion(), history);
         List<RagCitation> citations = cfg.enableRag()
-                ? hybridRetriever.retrieve(request.getQuestion(), user, cfg.categoryIds(), cfg.topK(), cfg.similarityThreshold())
+                ? hybridRetriever.retrieve(retrievalQuery, user, cfg.categoryIds(), cfg.topK(), cfg.similarityThreshold())
                 : List.of();
         boolean mock = properties.getAi().isMockEnabled();
         String answer;
@@ -354,14 +357,16 @@ public class RagChatService {
         } else {
             try {
                 String llmQuestion = maskQuestionIfNeeded(request.getQuestion(), cfg.enablePiiMask());
-                ChatClient chatClient = chatClientBuilderProvider.getObject().build();
-                ChatResponse chatResponse = chatClient.prompt()
+                String effectiveModel = resolveEffectiveModel(request, cfg);
+                ChatClient chatClient = resolveChatClient(request.getProviderId(), effectiveModel, cfg.temperature(), cfg.maxTokens());
+                var promptSpec = chatClient.prompt()
                         .system(cfg.systemPrompt())
-                        .options(buildChatOptions(cfg))
                         .messages(history)
-                        .user(buildUserPrompt(llmQuestion, citations))
-                        .call()
-                        .chatResponse();
+                        .user(buildUserPrompt(llmQuestion, citations));
+                if (llmProviderServiceProvider.getIfAvailable() == null) {
+                    promptSpec = promptSpec.options(buildChatOptions(cfg, effectiveModel));
+                }
+                ChatResponse chatResponse = promptSpec.call().chatResponse();
                 answer = (chatResponse != null && chatResponse.getResult() != null && chatResponse.getResult().getOutput() != null)
                         ? chatResponse.getResult().getOutput().getText()
                         : "";
@@ -403,8 +408,9 @@ public class RagChatService {
         List<Message> history = loadRecentHistory(session.getId());
         saveMessage(session.getId(), "user", request.getQuestion(), null);
 
+        String retrievalQuery = buildContextualRetrievalQuery(request.getQuestion(), history);
         List<RagCitation> citations = cfg.enableRag()
-                ? hybridRetriever.retrieve(request.getQuestion(), user, cfg.categoryIds(), cfg.topK(), cfg.similarityThreshold())
+                ? hybridRetriever.retrieve(retrievalQuery, user, cfg.categoryIds(), cfg.topK(), cfg.similarityThreshold())
                 : List.of();
         boolean mock = properties.getAi().isMockEnabled();
         String llmQuestion = maskQuestionIfNeeded(request.getQuestion(), cfg.enablePiiMask());
@@ -436,13 +442,16 @@ public class RagChatService {
                         Thread.sleep(25);
                     }
                 } else {
-                    ChatClient chatClient = chatClientBuilderProvider.getObject().build();
-                    chatClient.prompt()
+                    String effectiveModel = resolveEffectiveModel(request, cfg);
+                    ChatClient chatClient = resolveChatClient(request.getProviderId(), effectiveModel, cfg.temperature(), cfg.maxTokens());
+                    var promptSpec = chatClient.prompt()
                             .system(cfg.systemPrompt())
-                            .options(buildChatOptions(cfg))
                             .messages(history)
-                            .user(buildUserPrompt(llmQuestion, citations))
-                            .stream()
+                            .user(buildUserPrompt(llmQuestion, citations));
+                    if (llmProviderServiceProvider.getIfAvailable() == null) {
+                        promptSpec = promptSpec.options(buildChatOptions(cfg, effectiveModel));
+                    }
+                    promptSpec.stream()
                             .content()
                             .toStream()
                             .forEach(token -> {
@@ -526,10 +535,28 @@ public class RagChatService {
                 topK, similarityThreshold, enableRag, strictRagOnly, enablePiiMask, categoryIds);
     }
 
-    private ChatOptions buildChatOptions(AgentExecConfig cfg) {
+    private String resolveEffectiveModel(RagChatRequest request, AgentExecConfig cfg) {
+        if (StringUtils.hasText(request.getModelName())) {
+            return request.getModelName().trim();
+        }
+        if (request.getProviderId() != null) {
+            return null;
+        }
+        return cfg.modelName();
+    }
+
+    private ChatClient resolveChatClient(Long providerId, String modelOverride, Double temperature, Integer maxTokens) {
+        LlmProviderService providerSvc = llmProviderServiceProvider.getIfAvailable();
+        if (providerSvc != null) {
+            return providerSvc.buildChatClient(providerId, modelOverride, temperature, maxTokens);
+        }
+        return chatClientBuilderProvider.getObject().build();
+    }
+
+    private ChatOptions buildChatOptions(AgentExecConfig cfg, String effectiveModel) {
         ChatOptions.Builder builder = ChatOptions.builder().temperature(cfg.temperature());
-        if (StringUtils.hasText(cfg.modelName())) {
-            builder.model(cfg.modelName());
+        if (StringUtils.hasText(effectiveModel)) {
+            builder.model(effectiveModel);
         }
         if (cfg.maxTokens() != null && cfg.maxTokens() > 0) {
             builder.maxTokens(cfg.maxTokens());
@@ -594,7 +621,7 @@ public class RagChatService {
                     员工描述：%s
                     """.formatted(prompt);
 
-            ChatClient chatClient = chatClientBuilderProvider.getObject().build();
+            ChatClient chatClient = resolveChatClient(null, null, null, null);
             OaDraftExtractVO vo = chatClient.prompt()
                     .user(extractionPrompt)
                     .call()
@@ -690,6 +717,32 @@ public class RagChatService {
         } catch (Exception e) {
             return List.of();
         }
+    }
+
+    private String buildContextualRetrievalQuery(String question, List<Message> history) {
+        if (!StringUtils.hasText(question) || history == null || history.isEmpty()) {
+            return question;
+        }
+        String trimmed = question.trim();
+        if (trimmed.length() > 28 && !containsReferentialWord(trimmed)) {
+            return question;
+        }
+        for (int i = history.size() - 1; i >= 0; i--) {
+            if (history.get(i) instanceof UserMessage userMsg && StringUtils.hasText(userMsg.getText())) {
+                String prev = userMsg.getText().trim();
+                if (prev.length() > 80) {
+                    prev = prev.substring(0, 80);
+                }
+                return prev + " " + trimmed;
+            }
+        }
+        return question;
+    }
+
+    private boolean containsReferentialWord(String question) {
+        String lower = question.toLowerCase(Locale.ROOT);
+        return containsAny(lower, "它", "这个", "那个", "上述", "上面", "前面", "该", "这", "那",
+                "呢", "还有", "另外", "如果", "那如果", "标准", "上限", "it", "this", "that", "they", "those");
     }
 
     private String buildUserPrompt(String question, List<RagCitation> citations) {

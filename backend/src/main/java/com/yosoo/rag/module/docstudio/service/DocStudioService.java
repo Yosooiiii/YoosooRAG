@@ -5,6 +5,7 @@ import com.yosoo.rag.common.api.ErrorCode;
 import com.yosoo.rag.common.config.YosooProperties;
 import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
+import com.yosoo.rag.module.agent.service.LlmProviderService;
 import com.yosoo.rag.module.docstudio.dto.ComplianceReviewRequest;
 import com.yosoo.rag.module.docstudio.dto.DraftGenerateRequest;
 import com.yosoo.rag.module.docstudio.dto.DraftSaveRequest;
@@ -59,6 +60,7 @@ public class DocStudioService {
     private final AuditLogService auditLogService;
     private final YosooProperties properties;
     private final ObjectProvider<ChatClient.Builder> chatClientBuilderProvider;
+    private final ObjectProvider<LlmProviderService> llmProviderServiceProvider;
 
     public List<AiDocDraft> listDrafts(LoginUser user) {
         LambdaQueryWrapper<AiDocDraft> wrapper = new LambdaQueryWrapper<AiDocDraft>()
@@ -192,12 +194,21 @@ public class DocStudioService {
         return doc;
     }
 
+    private ChatClient resolveChatClient() {
+        LlmProviderService providerSvc = llmProviderServiceProvider.getIfAvailable();
+        if (providerSvc != null) {
+            return providerSvc.buildChatClient(null, null, null, null);
+        }
+        ChatClient.Builder builder = chatClientBuilderProvider.getIfAvailable();
+        return builder != null ? builder.build() : null;
+    }
+
     private String generateContent(String title, String docType, String requirements,
                                    List<RagCitation> citations, LoginUser user) {
         if (!properties.getAi().isMockEnabled()) {
-            ChatClient.Builder builder = chatClientBuilderProvider.getIfAvailable();
-            if (builder != null) {
-                try {
+            try {
+                ChatClient chatClient = resolveChatClient();
+                if (chatClient != null) {
                     String userPrompt = """
                             【公文类型】%s（%s）
                             【拟定标题】%s
@@ -211,7 +222,7 @@ public class DocStudioService {
                             docTypeLabel(docType), docType, title,
                             user.getNickname(), requirements, formatCitationsContext(citations)
                     );
-                    String generated = builder.build()
+                    String generated = chatClient
                             .prompt()
                             .system(GENERATE_SYSTEM_PROMPT)
                             .user(userPrompt)
@@ -220,9 +231,9 @@ public class DocStudioService {
                     if (StringUtils.hasText(generated)) {
                         return generated.trim();
                     }
-                } catch (Exception ex) {
-                    log.warn("DeepSeek 公文起草调用失败，降级使用模板生成: {}", ex.getMessage());
                 }
+            } catch (Exception ex) {
+                log.warn("LLM 公文起草调用失败，降级使用模板生成: {}", ex.getMessage());
             }
         }
         return buildFallbackDraft(title, docType, requirements, citations, user);
@@ -230,9 +241,9 @@ public class DocStudioService {
 
     private String buildComplianceReport(String content, List<RagCitation> citations) {
         if (!properties.getAi().isMockEnabled()) {
-            ChatClient.Builder builder = chatClientBuilderProvider.getIfAvailable();
-            if (builder != null) {
-                try {
+            try {
+                ChatClient chatClient = resolveChatClient();
+                if (chatClient != null) {
                     String userPrompt = """
                             【参考企业现行制度】
                             %s
@@ -240,7 +251,7 @@ public class DocStudioService {
                             【待审文档正文】
                             %s
                             """.formatted(formatCitationsContext(citations), content);
-                    String report = builder.build()
+                    String report = chatClient
                             .prompt()
                             .system(REVIEW_SYSTEM_PROMPT)
                             .user(userPrompt)
@@ -249,9 +260,9 @@ public class DocStudioService {
                     if (StringUtils.hasText(report)) {
                         return report.trim();
                     }
-                } catch (Exception ex) {
-                    log.warn("DeepSeek 合规审查调用失败，降级生成规则审查报告: {}", ex.getMessage());
                 }
+            } catch (Exception ex) {
+                log.warn("LLM 合规审查调用失败，降级生成规则审查报告: {}", ex.getMessage());
             }
         }
         return buildFallbackReview(content, citations);

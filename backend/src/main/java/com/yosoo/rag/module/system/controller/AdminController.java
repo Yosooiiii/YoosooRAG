@@ -18,9 +18,15 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -91,6 +97,28 @@ public class AdminController {
     public Result<Void> deleteUser(@PathVariable Long id) {
         adminService.deleteUser(id, SecurityContextHelper.getCurrentUser());
         return Result.ok();
+    }
+
+    @Operation(summary = "下载用户批量导入 CSV 模板")
+    @GetMapping(value = "/users/import-template", produces = "text/csv; charset=UTF-8")
+    public ResponseEntity<byte[]> downloadUserImportTemplate() {
+        String csv = adminService.getUserImportTemplate();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType("text/csv; charset=UTF-8"));
+        headers.setContentDisposition(ContentDisposition.attachment()
+                .filename("users-import-template.csv", StandardCharsets.UTF_8)
+                .build());
+        return ResponseEntity.ok()
+                .headers(headers)
+                .body(csv.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Operation(summary = "批量导入用户 CSV")
+    @PreAuthorize("@ss.hasPerm('sys:user:edit')")
+    @AuditLog(module = "SYSTEM", action = "IMPORT_USERS")
+    @PostMapping(value = "/users/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<Map<String, Object>> importUsers(@RequestPart("file") MultipartFile file) {
+        return Result.ok(adminService.importUsersCsv(file, SecurityContextHelper.getCurrentUser()));
     }
 
     @Operation(summary = "查询部门列表")

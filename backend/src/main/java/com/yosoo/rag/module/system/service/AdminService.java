@@ -42,7 +42,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -268,6 +271,139 @@ public class AdminService {
         }
         onlineSessionService.revokeUserSessions(id);
         userMapper.deleteById(id);
+    }
+
+    public String getUserImportTemplate() {
+        return "\uFEFFusername,nickname,deptCode,roleCode,email,phone,password\n"
+                + "zhangsan,张三,RD,EMPLOYEE,zhangsan@yosoo.com,13800138001,Pass1234\n";
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importUsersCsv(MultipartFile file, LoginUser operator) {
+        if (file == null || file.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "导入 CSV 文件不能为空");
+        }
+        String content;
+        try {
+            content = new String(file.getBytes(), StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "读取 CSV 文件失败: " + ex.getMessage());
+        }
+        if (content.startsWith("\uFEFF")) {
+            content = content.substring(1);
+        }
+
+        Map<String, Long> deptByCode = new HashMap<>();
+        for (SysDept d : deptMapper.selectList(null)) {
+            if (StringUtils.hasText(d.getDeptCode())) {
+                deptByCode.put(d.getDeptCode().trim().toUpperCase(), d.getId());
+            }
+        }
+        Set<String> existingUsernames = userMapper.selectList(null).stream()
+                .map(SysUser::getUsername)
+                .filter(StringUtils::hasText)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        String[] lines = content.split("\\r?\\n");
+        int imported = 0;
+        int skipped = 0;
+        List<String> errors = new ArrayList<>();
+        LocalDateTime now = LocalDateTime.now();
+        boolean headerChecked = false;
+
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (!headerChecked) {
+                headerChecked = true;
+                if (line.toLowerCase().startsWith("username,")) {
+                    continue;
+                }
+            }
+            int lineNo = i + 1;
+            String[] cols = parseCsvLine(line);
+            String username = col(cols, 0);
+            String nickname = col(cols, 1);
+            String deptCode = col(cols, 2);
+            String roleCode = col(cols, 3);
+            String email = col(cols, 4);
+            String phone = col(cols, 5);
+            String rawPassword = col(cols, 6);
+
+            if (!StringUtils.hasText(username) || !StringUtils.hasText(nickname)) {
+                skipped++;
+                errors.add("第 " + lineNo + " 行: 用户名或昵称不能为空");
+                continue;
+            }
+            if (existingUsernames.contains(username)) {
+                skipped++;
+                errors.add("第 " + lineNo + " 行: 用户名已存在 (" + username + ")");
+                continue;
+            }
+            Long deptId = StringUtils.hasText(deptCode) ? deptByCode.get(deptCode.toUpperCase()) : null;
+            if (deptId == null) {
+                skipped++;
+                errors.add("第 " + lineNo + " 行: 部门编码不存在 (" + deptCode + ")");
+                continue;
+            }
+            String pwd = StringUtils.hasText(rawPassword) ? rawPassword : "123456";
+            try {
+                validatePasswordComplexity(pwd);
+            } catch (BusinessException ex) {
+                skipped++;
+                errors.add("第 " + lineNo + " 行: " + ex.getMessage());
+                continue;
+            }
+
+            SysUser user = new SysUser();
+            user.setUsername(username);
+            user.setPasswordHash(passwordEncoder.encode(pwd));
+            user.setNickname(nickname);
+            user.setDeptId(deptId);
+            user.setRoleCode(StringUtils.hasText(roleCode) ? roleCode.toUpperCase() : "EMPLOYEE");
+            user.setEmail(StringUtils.hasText(email) ? email : null);
+            user.setPhone(StringUtils.hasText(phone) ? phone : null);
+            user.setEnabled(Boolean.TRUE);
+            user.setLoginFailCount(0);
+            user.setCreatedAt(now);
+            user.setUpdatedAt(now);
+            userMapper.insert(user);
+
+            existingUsernames.add(username);
+            imported++;
+        }
+
+        return Map.of("imported", imported, "skipped", skipped, "errors", errors);
+    }
+
+    private String[] parseCsvLine(String line) {
+        List<String> cells = new ArrayList<>();
+        StringBuilder sb = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '"') {
+                if (inQuotes && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    sb.append('"');
+                    i++;
+                } else {
+                    inQuotes = !inQuotes;
+                }
+            } else if (c == ',' && !inQuotes) {
+                cells.add(sb.toString().trim());
+                sb.setLength(0);
+            } else {
+                sb.append(c);
+            }
+        }
+        cells.add(sb.toString().trim());
+        return cells.toArray(new String[0]);
+    }
+
+    private String col(String[] cols, int idx) {
+        return idx < cols.length ? cols[idx] : "";
     }
 
     public List<SysDept> listDepts() {

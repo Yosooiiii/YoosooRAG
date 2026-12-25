@@ -1010,7 +1010,17 @@ onMounted(async () => {
     filters.riskLevel = String(route.query.risk)
   }
   await Promise.all([loadCurrent(), loadProcesses(), loadUsersForTransfer()])
-  if (route.query.new === '1') {
+  if (route.query.prefillTitle) {
+    openNewDrawer()
+    newForm.title = String(route.query.prefillTitle)
+    const biz = String(route.query.prefillBizType || '')
+    if (biz === 'EXPENSE' || biz === 'LEAVE' || biz === 'PURCHASE' || biz === 'CONTRACT') {
+      newForm.bizType = biz
+    }
+    if (route.query.prefillReason) {
+      newForm.reason = String(route.query.prefillReason)
+    }
+  } else if (route.query.new === '1') {
     openNewDrawer()
   }
   if (route.query.orderId) {

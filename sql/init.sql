@@ -213,24 +213,29 @@ CREATE TABLE IF NOT EXISTS kb_category (
 );
 
 CREATE TABLE IF NOT EXISTS kb_document (
-    id              BIGSERIAL PRIMARY KEY,
-    category_id     BIGINT       NOT NULL DEFAULT 1 REFERENCES kb_category(id),
-    title           VARCHAR(200) NOT NULL,
-    file_name       VARCHAR(255) NOT NULL,
-    file_type       VARCHAR(32)  NOT NULL,
-    file_size       BIGINT       NOT NULL DEFAULT 0,
-    dept_id         BIGINT       NOT NULL REFERENCES sys_dept(id),
-    visibility      VARCHAR(32)  NOT NULL DEFAULT 'PUBLIC',
-    security_lvl    VARCHAR(32)  NOT NULL DEFAULT 'INTERNAL',
-    chunk_size      INT          NOT NULL DEFAULT 500,
-    chunk_overlap   INT          NOT NULL DEFAULT 80,
-    chunk_count     INT          NOT NULL DEFAULT 0,
-    status          VARCHAR(32)  NOT NULL DEFAULT 'READY',
-    content_preview TEXT,
-    full_content    TEXT,
-    uploader_id     BIGINT       NOT NULL REFERENCES sys_user(id),
-    created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+    id               BIGSERIAL PRIMARY KEY,
+    category_id      BIGINT       NOT NULL DEFAULT 1 REFERENCES kb_category(id),
+    title            VARCHAR(200) NOT NULL,
+    file_name        VARCHAR(255) NOT NULL,
+    file_type        VARCHAR(32)  NOT NULL,
+    file_size        BIGINT       NOT NULL DEFAULT 0,
+    file_hash        VARCHAR(64),
+    version          VARCHAR(16)  NOT NULL DEFAULT 'v1.0',
+    effective_status VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE',
+    effective_date   DATE,
+    expiry_date      DATE,
+    dept_id          BIGINT       NOT NULL REFERENCES sys_dept(id),
+    visibility       VARCHAR(32)  NOT NULL DEFAULT 'PUBLIC',
+    security_lvl     VARCHAR(32)  NOT NULL DEFAULT 'INTERNAL',
+    chunk_size       INT          NOT NULL DEFAULT 500,
+    chunk_overlap    INT          NOT NULL DEFAULT 80,
+    chunk_count      INT          NOT NULL DEFAULT 0,
+    status           VARCHAR(32)  NOT NULL DEFAULT 'READY',
+    content_preview  TEXT,
+    full_content     TEXT,
+    uploader_id      BIGINT       NOT NULL REFERENCES sys_user(id),
+    created_at       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS kb_chunk (
@@ -372,6 +377,23 @@ CREATE TABLE IF NOT EXISTS ai_agent (
     created_by           VARCHAR(64),
     created_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ai_llm_provider (
+    id             BIGSERIAL PRIMARY KEY,
+    provider_code  VARCHAR(64)  NOT NULL UNIQUE,
+    name           VARCHAR(100) NOT NULL,
+    provider_type  VARCHAR(32)  NOT NULL DEFAULT 'OPENAI_COMPAT',
+    base_url       VARCHAR(255) NOT NULL,
+    api_key        VARCHAR(255),
+    chat_model     VARCHAR(100) NOT NULL,
+    available_models VARCHAR(500),
+    is_default     BOOLEAN      NOT NULL DEFAULT FALSE,
+    enabled        BOOLEAN      NOT NULL DEFAULT TRUE,
+    remark         VARCHAR(255),
+    updated_by     VARCHAR(64),
+    created_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_kb_doc_dept ON kb_document(dept_id);
@@ -517,6 +539,9 @@ INSERT INTO sys_config (config_key, config_value, config_group, description, upd
     ('security.daily_token_quota', '100000', 'SECURITY', '单用户每日 AI Token 消耗配额上限（0 表示不限）', 'admin'),
     ('security.pii_mask_enabled', 'true', 'SECURITY', '调用外部大模型前自动脱敏手机号/身份证/银行卡', 'admin'),
     ('security.password_require_complex', 'false', 'SECURITY', '是否强制要求密码包含字母与数字且不少于8位', 'admin'),
+    ('security.blocked_ips', '', 'SECURITY', '已封禁的恶意客户端 IP 列表（逗号分隔）', 'admin'),
+    ('alert.enabled', 'false', 'ALERT', '是否开启运维安全告警 Webhook 推送（钉钉/企微/飞书）', 'admin'),
+    ('alert.webhook_url', '', 'ALERT', '告警机器人 Webhook 地址（留空仅记录日志）', 'admin'),
     ('file.allowed_exts', 'pdf,doc,docx,md,txt,xls,xlsx,png,jpg,jpeg', 'FILE', '全站允许上传的文件后缀白名单（逗号分隔）', 'admin'),
     ('file.max_size_mb', '20', 'FILE', '单文件最大上传体积限制（MB）', 'admin')
 ON CONFLICT (config_key) DO NOTHING;
@@ -587,6 +612,13 @@ INSERT INTO ai_agent (id, agent_code, name, avatar_color, description, system_pr
      '["采购 4500 元研发显示器需要提供几家比价单？","单笔超 10000 元的采购要走什么流程？","帮我检查：签约后预付 60% 货款且违约金无上限，有哪些风险？"]',
      TRUE, FALSE, 7, 'admin')
 ON CONFLICT (agent_code) DO NOTHING;
+
+INSERT INTO ai_llm_provider (id, provider_code, name, provider_type, base_url, api_key, chat_model, available_models, is_default, enabled, remark, updated_by) VALUES
+    (1, 'deepseek', 'DeepSeek 官方', 'DEEPSEEK', 'https://api.deepseek.com', '', 'deepseek-chat', 'deepseek-chat,deepseek-reasoner', TRUE, TRUE, '高性价比推理与对话模型，留空 Key 将自动读取环境变量 AI_API_KEY', 'admin'),
+    (2, 'siliconflow', '硅基流动 SiliconFlow', 'OPENAI_COMPAT', 'https://api.siliconflow.cn', '', 'deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-V3,Qwen/Qwen2.5-72B-Instruct,deepseek-ai/DeepSeek-R1', FALSE, FALSE, '一站式兼容 DeepSeek / Qwen / BGE 向量模型', 'admin'),
+    (3, 'aliyun_bailian', '阿里云百炼 (通义千问)', 'OPENAI_COMPAT', 'https://dashscope.aliyuncs.com/compatible-mode', '', 'qwen-plus', 'qwen-plus,qwen-max,qwen-turbo', FALSE, FALSE, '阿里云国内低延迟企业大模型平台', 'admin'),
+    (4, 'ollama_local', '本地私有化 Ollama', 'OLLAMA', 'http://127.0.0.1:11434', 'ollama', 'qwen2.5:7b', 'qwen2.5:7b,qwen2.5:14b,deepseek-r1:7b', FALSE, FALSE, '内网纯离线私有部署，数据零出境', 'admin')
+ON CONFLICT (provider_code) DO NOTHING;
 
 SELECT setval('sys_dept_id_seq', COALESCE((SELECT MAX(id) FROM sys_dept), 1));
 SELECT setval('sys_role_id_seq', COALESCE((SELECT MAX(id) FROM sys_role), 1));

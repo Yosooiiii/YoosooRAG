@@ -8,6 +8,7 @@ import com.yosoo.rag.common.api.PageResult;
 import com.yosoo.rag.common.config.YosooProperties;
 import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
+import com.yosoo.rag.common.util.FileMagicUtil;
 import com.yosoo.rag.common.util.MaskingUtil;
 import com.yosoo.rag.module.system.dto.StorageConfigRequest;
 import com.yosoo.rag.module.system.entity.SysFileRecord;
@@ -248,16 +249,17 @@ public class StorageFileService {
             throw new BusinessException(ErrorCode.FILE_INVALID, "文件大小超过限制 (" + maxSizeMb + " MB)");
         }
 
-        String module = StringUtils.hasText(bizModule) ? bizModule.trim().toUpperCase() : "SYSTEM";
-        String storedName = UUID.randomUUID().toString().replace("-", "") + "." + ext;
-        String monthDir = LocalDate.now().format(MONTH_FMT);
-
         byte[] bytes;
         try {
             bytes = file.getBytes();
         } catch (IOException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "读取上传文件失败: " + ex.getMessage());
         }
+        FileMagicUtil.validateMagicBytes(ext, bytes);
+
+        String module = StringUtils.hasText(bizModule) ? bizModule.trim().toUpperCase() : "SYSTEM";
+        String storedName = UUID.randomUUID().toString().replace("-", "") + "." + ext;
+        String monthDir = LocalDate.now().format(MONTH_FMT);
         String sha256 = sha256Hex(bytes);
 
         Path targetDir = Paths.get(properties.getStorage().getLocalDir(), module.toLowerCase(Locale.ROOT), monthDir)

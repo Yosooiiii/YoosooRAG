@@ -76,10 +76,32 @@ export interface KnowledgeDoc {
   chunkOverlap?: number
   chunkCount: number
   status: string
+  version?: string
+  effectiveStatus?: 'ACTIVE' | 'DEPRECATED' | string
+  effectiveDate?: string
+  expiryDate?: string
+  fileHash?: string
   contentPreview?: string
   uploaderId: number
   createdAt?: string
   updatedAt?: string
+}
+
+export interface RagHealthDownvotedQuery {
+  id: number
+  username: string
+  scene: string
+  question: string
+  createdAt?: string
+}
+
+export interface RagHealthVO {
+  totalDocs: number
+  activeDocs: number
+  deprecatedDocs: number
+  expiringSoonDocs: number
+  zeroChunkDocs: number
+  recentDownvotedQueries: RagHealthDownvotedQuery[]
 }
 
 export interface KbChunk {
@@ -432,6 +454,12 @@ export interface UserVO {
   createdAt?: string
 }
 
+export interface UserImportResultVO {
+  imported: number
+  skipped: number
+  errors: string[]
+}
+
 export interface SysConfig {
   id: number
   configKey: string
@@ -591,4 +619,27 @@ export interface AiAgent {
   createdBy?: string
   createdAt?: string
   updatedAt?: string
+}
+
+export interface LlmProvider {
+  id: number
+  providerCode: string
+  name: string
+  providerType: string
+  baseUrl: string
+  apiKey?: string | null
+  chatModel: string
+  availableModels?: string | null
+  isDefault: boolean
+  enabled: boolean
+  remark?: string | null
+  updatedAt?: string
+}
+
+export interface LlmProviderTestResult {
+  ok: boolean
+  latencyMs: number
+  reply?: string
+  model?: string
+  error?: string
 }

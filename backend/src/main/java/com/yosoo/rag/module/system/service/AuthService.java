@@ -8,6 +8,8 @@ import com.yosoo.rag.common.security.JwtTokenProvider;
 import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.common.trace.TraceIdFilter;
 import com.yosoo.rag.common.util.IpUaUtil;
+import com.yosoo.rag.module.monitor.service.AlertWebhookService;
+import com.yosoo.rag.module.monitor.service.IpBlockService;
 import com.yosoo.rag.module.system.dto.ChangePasswordRequest;
 import com.yosoo.rag.module.system.dto.LoginRequest;
 import com.yosoo.rag.module.system.dto.LoginResponse;
@@ -29,6 +31,7 @@ import com.yosoo.rag.module.system.mapper.SysUserMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,6 +59,8 @@ public class AuthService {
     private final AuditLogService auditLogService;
     private final OnlineSessionService onlineSessionService;
     private final SysConfigService configService;
+    private final ObjectProvider<IpBlockService> ipBlockServiceProvider;
+    private final ObjectProvider<AlertWebhookService> alertWebhookProvider;
 
     public LoginResponse login(LoginRequest request) {
         return login(request, null);
@@ -68,6 +73,12 @@ public class AuthService {
         String browser = IpUaUtil.parseBrowser(ua);
         String os = IpUaUtil.parseOs(ua);
         String username = request.getUsername().trim();
+
+        IpBlockService ipBlockService = ipBlockServiceProvider.getIfAvailable();
+        if (ipBlockService != null && ipBlockService.isBlocked(clientIp)) {
+            recordLoginLog(username, clientIp, browser, os, "FAIL", "IP 已被安全策略封禁", startMs);
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前 IP 已被安全策略封禁，请联系管理员");
+        }
 
         SysUser user = userMapper.selectOne(
                 new LambdaQueryWrapper<SysUser>().eq(SysUser::getUsername, username)
@@ -102,6 +113,17 @@ public class AuthService {
             if (lockedUntil != null) {
                 recordLoginLog(username, clientIp, browser, os, "FAIL",
                         "连续密码错误 " + nextFail + " 次，账号已锁定 " + lockMinutes + " 分钟", startMs);
+                try {
+                    AlertWebhookService webhook = alertWebhookProvider.getIfAvailable();
+                    if (webhook != null) {
+                        webhook.sendAlert(
+                                "账号暴力破解锁定预警",
+                                String.format("账号 `%s`（IP: %s）连续登录失败 %d 次，已自动锁定 %d 分钟。",
+                                        username, clientIp, nextFail, lockMinutes)
+                        );
+                    }
+                } catch (Exception ignored) {
+                }
                 throw new BusinessException(ErrorCode.AUTH_ACCOUNT_LOCKED,
                         "连续登录失败 " + nextFail + " 次，账号已锁定 " + lockMinutes + " 分钟");
             }

@@ -134,6 +134,18 @@ public class KnowledgeDocController {
         return Result.ok(knowledgeDocService.batchDeleteDocs(request.getIds(), SecurityContextHelper.getCurrentUser()));
     }
 
+    @Operation(summary = "切换知识库文档生效状态（ACTIVE / DEPRECATED）")
+    @PostMapping("/docs/{id}/status")
+    public Result<KnowledgeDoc> toggleDocStatus(@PathVariable Long id, @RequestParam String status) {
+        return Result.ok(knowledgeDocService.toggleEffectiveStatus(id, status, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "知识库健康度与差评问答概览")
+    @GetMapping("/health")
+    public Result<Map<String, Object>> healthOverview() {
+        return Result.ok(knowledgeDocService.getHealthOverview(SecurityContextHelper.getCurrentUser()));
+    }
+
     @Operation(summary = "RAG 检索与 ACL 权限模拟调试沙箱")
     @PostMapping("/debug/search")
     public Result<RagDebugSearchVO> debugSearch(@Valid @RequestBody RagDebugSearchRequest request) {

@@ -6,6 +6,7 @@ import com.yosoo.rag.common.api.ErrorCode;
 import com.yosoo.rag.common.config.YosooProperties;
 import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
+import com.yosoo.rag.common.util.FileMagicUtil;
 import com.yosoo.rag.module.rag.dto.CategoryRequest;
 import com.yosoo.rag.module.rag.dto.DocUpdateRequest;
 import com.yosoo.rag.module.rag.entity.KbCategory;
@@ -25,15 +26,20 @@ import org.springframework.ai.reader.tika.TikaDocumentReader;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +60,7 @@ public class KnowledgeDocService {
     private final AuditLogService auditLogService;
     private final YosooProperties properties;
     private final ObjectProvider<VectorStore> vectorStoreProvider;
+    private final JdbcTemplate jdbcTemplate;
 
     public List<KbCategory> listCategories() {
         return categoryMapper.selectList(
@@ -116,7 +123,25 @@ public class KnowledgeDocService {
         String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "unnamed.txt";
         String docTitle = StringUtils.hasText(title) ? title.trim() : originalFilename;
         String fileType = resolveExtension(originalFilename);
-        String fullText = extractText(file, originalFilename);
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException ex) {
+            throw new BusinessException(ErrorCode.RAG_DOC_PARSE_FAILED, "读取上传文件失败: " + ex.getMessage());
+        }
+        FileMagicUtil.validateMagicBytes(fileType, bytes);
+        String fileHash = sha256Hex(bytes);
+
+        KnowledgeDoc dup = knowledgeDocMapper.selectOne(new LambdaQueryWrapper<KnowledgeDoc>()
+                .eq(KnowledgeDoc::getFileHash, fileHash)
+                .and(w -> w.eq(KnowledgeDoc::getEffectiveStatus, "ACTIVE").or().isNull(KnowledgeDoc::getEffectiveStatus))
+                .last("LIMIT 1"));
+        if (dup != null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "相同内容的生效制度已存在：《" + dup.getTitle() + "》，请勿重复上传");
+        }
+
+        String fullText = extractText(bytes, originalFilename);
 
         if (!StringUtils.hasText(fullText)) {
             throw new BusinessException(ErrorCode.RAG_DOC_PARSE_FAILED, "未能从文件中提取到有效文本内容");
@@ -137,6 +162,9 @@ public class KnowledgeDocService {
         entity.setFileName(originalFilename);
         entity.setFileType(fileType);
         entity.setFileSize(file.getSize());
+        entity.setFileHash(fileHash);
+        entity.setVersion("v1.0");
+        entity.setEffectiveStatus("ACTIVE");
         entity.setDeptId(uploader.getDeptId());
         entity.setVisibility(StringUtils.hasText(visibility) ? visibility.toUpperCase() : "PUBLIC");
         entity.setSecurityLvl(StringUtils.hasText(securityLvl) ? securityLvl.toUpperCase() : "INTERNAL");
@@ -196,6 +224,9 @@ public class KnowledgeDocService {
         entity.setFileName(fileName);
         entity.setFileType("md");
         entity.setFileSize(fileSize);
+        entity.setFileHash(sha256Hex(fullText.getBytes(StandardCharsets.UTF_8)));
+        entity.setVersion("v1.0");
+        entity.setEffectiveStatus("ACTIVE");
         entity.setDeptId(uploader.getDeptId());
         entity.setVisibility(StringUtils.hasText(visibility) ? visibility.trim().toUpperCase() : "PUBLIC");
         entity.setSecurityLvl(StringUtils.hasText(securityLvl) ? securityLvl.trim().toUpperCase() : "INTERNAL");
@@ -290,6 +321,22 @@ public class KnowledgeDocService {
         if (StringUtils.hasText(req.getSecurityLvl())) {
             doc.setSecurityLvl(req.getSecurityLvl().trim().toUpperCase());
         }
+        if (StringUtils.hasText(req.getVersion())) {
+            doc.setVersion(req.getVersion().trim());
+        }
+        if (StringUtils.hasText(req.getEffectiveStatus())) {
+            String nextStatus = req.getEffectiveStatus().trim().toUpperCase();
+            if (!"ACTIVE".equals(nextStatus) && !"DEPRECATED".equals(nextStatus)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "生效状态仅支持 ACTIVE 或 DEPRECATED");
+            }
+            doc.setEffectiveStatus(nextStatus);
+        }
+        if (req.getEffectiveDate() != null) {
+            doc.setEffectiveDate(req.getEffectiveDate());
+        }
+        if (req.getExpiryDate() != null) {
+            doc.setExpiryDate(req.getExpiryDate());
+        }
         LocalDateTime now = LocalDateTime.now();
         doc.setUpdatedAt(now);
         knowledgeDocMapper.updateById(doc);
@@ -304,6 +351,69 @@ public class KnowledgeDocService {
                 String.format("更新文档《%s》(category=%s, visibility=%s)",
                         doc.getTitle(), doc.getCategoryId(), doc.getVisibility()));
         return doc;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public KnowledgeDoc toggleEffectiveStatus(Long id, String status, LoginUser user) {
+        String normalized = StringUtils.hasText(status) ? status.trim().toUpperCase() : "";
+        if (!"ACTIVE".equals(normalized) && !"DEPRECATED".equals(normalized)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "生效状态仅支持 ACTIVE 或 DEPRECATED");
+        }
+        KnowledgeDoc doc = requireManageableDoc(id, user);
+        doc.setEffectiveStatus(normalized);
+        doc.setUpdatedAt(LocalDateTime.now());
+        knowledgeDocMapper.updateById(doc);
+
+        auditLogService.record(user, "RAG", "TOGGLE_DOC_STATUS", String.valueOf(id),
+                String.format("变更文档《%s》生效状态为 %s", doc.getTitle(), normalized));
+        return doc;
+    }
+
+    public Map<String, Object> getHealthOverview(LoginUser user) {
+        List<KnowledgeDoc> docs = listAccessibleDocs(user);
+        LocalDate threshold = LocalDate.now().plusDays(30);
+        long activeDocs = 0;
+        long deprecatedDocs = 0;
+        long expiringSoonDocs = 0;
+        long zeroChunkDocs = 0;
+
+        for (KnowledgeDoc d : docs) {
+            boolean deprecated = "DEPRECATED".equalsIgnoreCase(d.getEffectiveStatus());
+            if (deprecated) {
+                deprecatedDocs++;
+            } else {
+                activeDocs++;
+                if (d.getExpiryDate() != null && !d.getExpiryDate().isAfter(threshold)) {
+                    expiringSoonDocs++;
+                }
+            }
+            if (d.getChunkCount() == null || d.getChunkCount() <= 0) {
+                zeroChunkDocs++;
+            }
+        }
+
+        List<Map<String, Object>> recentDownvotedQueries = jdbcTemplate.query(
+                "SELECT id, username, scene, question, created_at FROM ai_query_log WHERE feedback = 'DOWN' ORDER BY created_at DESC LIMIT 10",
+                (rs, rowNum) -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", rs.getLong("id"));
+                    row.put("username", rs.getString("username"));
+                    row.put("scene", rs.getString("scene"));
+                    row.put("question", rs.getString("question"));
+                    row.put("createdAt", rs.getTimestamp("created_at") != null
+                            ? rs.getTimestamp("created_at").toLocalDateTime() : null);
+                    return row;
+                }
+        );
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("totalDocs", docs.size());
+        result.put("activeDocs", activeDocs);
+        result.put("deprecatedDocs", deprecatedDocs);
+        result.put("expiringSoonDocs", expiringSoonDocs);
+        result.put("zeroChunkDocs", zeroChunkDocs);
+        result.put("recentDownvotedQueries", recentDownvotedQueries);
+        return result;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -441,9 +551,8 @@ public class KnowledgeDocService {
         }
     }
 
-    private String extractText(MultipartFile file, String filename) {
+    private String extractText(byte[] bytes, String filename) {
         try {
-            byte[] bytes = file.getBytes();
             String lower = filename.toLowerCase();
             if (lower.endsWith(".md") || lower.endsWith(".txt")) {
                 return new String(bytes, StandardCharsets.UTF_8).trim();
@@ -463,6 +572,15 @@ public class KnowledgeDocService {
         } catch (Exception ex) {
             log.error("文档解析失败: {}", filename, ex);
             throw new BusinessException(ErrorCode.RAG_DOC_PARSE_FAILED, "文档解析失败: " + ex.getMessage());
+        }
+    }
+
+    private String sha256Hex(byte[] bytes) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(bytes));
+        } catch (Exception ex) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "计算文件哈希失败");
         }
     }
 

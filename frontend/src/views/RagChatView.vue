@@ -100,6 +100,28 @@
             <t-tag v-if="activeAgent?.strictRagOnly" size="small" variant="light" theme="warning">严格溯源</t-tag>
             <t-tag v-if="activeAgent?.enablePiiMask" size="small" variant="light" theme="success">PII脱敏</t-tag>
           </div>
+          <t-select
+            v-if="modelOptions.length > 0"
+            v-model="selectedModelKey"
+            size="small"
+            style="width: 210px"
+            clearable
+            placeholder="默认模型"
+          >
+            <t-option-group
+              v-for="group in modelGroups"
+              :key="group.providerId"
+              :label="group.providerName"
+              divider
+            >
+              <t-option
+                v-for="opt in group.options"
+                :key="opt.value"
+                :value="opt.value"
+                :label="opt.label"
+              />
+            </t-option-group>
+          </t-select>
           <t-tag v-if="selectedCategoryId" size="small" variant="light" theme="primary">
             限定：{{ categoryName(selectedCategoryId) }}
           </t-tag>
@@ -491,6 +513,7 @@ import { useAuthStore } from '@/stores/auth'
 import type {
   AiAgent,
   KbCategory,
+  LlmProvider,
   OaApprovalOrder,
   OaDraftExtractVO,
   RagCitation,
@@ -507,6 +530,8 @@ const authStore = useAuthStore()
 
 const agents = ref<AiAgent[]>([])
 const activeAgentId = ref<number | undefined>(undefined)
+const llmProviders = ref<LlmProvider[]>([])
+const selectedModelKey = ref<string | undefined>(undefined)
 const categories = ref<KbCategory[]>([])
 const sessions = ref<RagSession[]>([])
 const activeSessionId = ref<number | null>(null)
@@ -562,6 +587,35 @@ const defaultStarterPrompts = [
 ]
 
 const activeAgent = computed(() => agents.value.find((a) => a.id === activeAgentId.value) || null)
+
+const modelGroups = computed(() => {
+  return llmProviders.value
+    .map((p) => {
+      const raw = (p.availableModels || '')
+        .split(',')
+        .map((m) => m.trim())
+        .filter(Boolean)
+      const models = raw.length > 0 ? Array.from(new Set(raw)) : p.chatModel ? [p.chatModel] : []
+      return {
+        providerId: p.id,
+        providerName: p.isDefault ? `${p.name}（默认）` : p.name,
+        options: models.map((m) => ({
+          value: `${p.id}::${m}`,
+          label: `${p.name} · ${m}`,
+          providerId: p.id,
+          modelName: m
+        }))
+      }
+    })
+    .filter((g) => g.options.length > 0)
+})
+
+const modelOptions = computed(() => modelGroups.value.flatMap((g) => g.options))
+
+const selectedModelMeta = computed(() => {
+  if (!selectedModelKey.value) return null
+  return modelOptions.value.find((o) => o.value === selectedModelKey.value) || null
+})
 
 const activeWelcomeMessage = computed(
   () =>
@@ -625,6 +679,15 @@ function scrollToBottom() {
       msgScrollRef.value.scrollTop = msgScrollRef.value.scrollHeight
     }
   })
+}
+
+async function loadLlmProviders() {
+  try {
+    const { data } = await request.get<ApiResult<LlmProvider[]>>('/llm/providers/available')
+    llmProviders.value = data.data || []
+  } catch {
+    llmProviders.value = []
+  }
 }
 
 async function loadCategories() {
@@ -845,7 +908,9 @@ async function sendStream() {
         question: q,
         sessionId: activeSessionId.value,
         categoryId: selectedCategoryId.value || null,
-        agentId: activeAgentId.value ?? null
+        agentId: activeAgentId.value ?? null,
+        providerId: selectedModelMeta.value?.providerId ?? null,
+        modelName: selectedModelMeta.value?.modelName ?? null
       }),
       signal: abortController.signal
     })
@@ -1018,7 +1083,7 @@ async function submitDraftOrder() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadCategories(), loadAgents()])
+  await Promise.all([loadCategories(), loadAgents(), loadLlmProviders()])
   const hasAgentQuery = Boolean(route.query.agentId)
   await loadSessions(!hasAgentQuery)
 })

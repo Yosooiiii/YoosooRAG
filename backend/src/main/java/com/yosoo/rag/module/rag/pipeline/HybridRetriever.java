@@ -22,6 +22,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDate;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -75,7 +76,7 @@ public class HybridRetriever {
         }
 
         Map<Long, KnowledgeDoc> docMap = docMapper.selectList(null).stream()
-                .filter(doc -> aclFilterBuilder.canAccess(doc, user))
+                .filter(doc -> isDocEffective(doc) && aclFilterBuilder.canAccess(doc, user))
                 .collect(Collectors.toMap(KnowledgeDoc::getId, d -> d, (a, b) -> a));
 
         List<KbChunk> accessibleChunks = rawChunks.stream()
@@ -163,7 +164,7 @@ public class HybridRetriever {
         int totalChunksScanned = rawChunks.size();
 
         Map<Long, KnowledgeDoc> docMap = docMapper.selectList(null).stream()
-                .filter(doc -> aclFilterBuilder.canAccess(doc, simulatedUser))
+                .filter(doc -> isDocEffective(doc) && aclFilterBuilder.canAccess(doc, simulatedUser))
                 .collect(Collectors.toMap(KnowledgeDoc::getId, d -> d, (a, b) -> a));
 
         List<KbChunk> accessibleChunks = rawChunks.stream()
@@ -454,6 +455,13 @@ public class HybridRetriever {
             return 2.0;
         }
         return 0.35;
+    }
+
+    private boolean isDocEffective(KnowledgeDoc doc) {
+        if ("DEPRECATED".equalsIgnoreCase(doc.getEffectiveStatus())) {
+            return false;
+        }
+        return doc.getExpiryDate() == null || !doc.getExpiryDate().isBefore(LocalDate.now());
     }
 
     private record ScoredChunk(KbChunk chunk, double score) {

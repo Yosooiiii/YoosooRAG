@@ -90,12 +90,23 @@
             v-model="filters.visibility"
             placeholder="可见范围"
             clearable
-            style="width: 132px"
+            style="width: 124px"
             @change="loadDocs"
           >
             <t-option value="PUBLIC" label="全员可见" />
             <t-option value="DEPT" label="仅本部门" />
             <t-option value="ADMIN_ONLY" label="仅管理员" />
+          </t-select>
+
+          <t-select
+            v-model="filters.effectiveStatus"
+            placeholder="全部状态"
+            clearable
+            style="width: 116px"
+            @change="loadDocs"
+          >
+            <t-option value="ACTIVE" label="生效中" />
+            <t-option value="DEPRECATED" label="已废止" />
           </t-select>
 
           <t-button variant="outline" @click="loadDocs">
@@ -116,6 +127,10 @@
         </div>
 
         <div class="ys-toolbar-group">
+          <t-button variant="outline" @click="openHealthDrawer">
+            <template #icon><SecuredIcon /></template>
+            健康度巡检
+          </t-button>
           <t-button variant="outline" @click="openDebugDrawer">
             <template #icon><ControlPlatformIcon /></template>
             检索与 ACL 调试实验室
@@ -133,10 +148,10 @@
 
       <t-skeleton v-if="loading && !docs.length" animation="flashed" :row-col="[{ height: '42px' }, { height: '42px' }, { height: '42px' }, { height: '42px' }]" />
 
-      <div v-else-if="docs.length > 0" class="ys-table-wrap">
+      <div v-else-if="filteredDocs.length > 0" class="ys-table-wrap">
         <t-table
           row-key="id"
-          :data="docs"
+          :data="filteredDocs"
           :columns="columns"
           :loading="loading"
           :selected-row-keys="selectedDocIds"
@@ -178,6 +193,19 @@
             <span class="tabular-nums">{{ row.chunkCount ?? 0 }}</span>
           </template>
 
+          <template #lifecycle="{ row }">
+            <div class="lifecycle-cell">
+              <t-tag size="small" variant="outline" class="mono">{{ row.version || 'v1.0' }}</t-tag>
+              <t-tag
+                size="small"
+                variant="light"
+                :theme="row.effectiveStatus === 'DEPRECATED' ? 'default' : 'success'"
+              >
+                {{ row.effectiveStatus === 'DEPRECATED' ? '已废止' : '生效中' }}
+              </t-tag>
+            </div>
+          </template>
+
           <template #status="{ row }">
             <t-tag size="small" variant="light" :theme="row.status === 'READY' ? 'success' : 'warning'">
               {{ row.status === 'READY' ? '已索引' : row.status }}
@@ -192,6 +220,14 @@
             <div class="op-actions">
               <t-link theme="primary" hover="color" @click="openChunkDrawer(row)">切片检视</t-link>
               <t-link theme="default" hover="color" @click="openEditDrawer(row)">编辑</t-link>
+              <t-popconfirm
+                :content="row.effectiveStatus === 'DEPRECATED' ? '确认将该文档恢复为生效中状态？' : '确认将该文档标记为已废止？'"
+                @confirm="toggleDocStatus(row)"
+              >
+                <t-link :theme="row.effectiveStatus === 'DEPRECATED' ? 'success' : 'warning'" hover="color">
+                  {{ row.effectiveStatus === 'DEPRECATED' ? '恢复' : '废止' }}
+                </t-link>
+              </t-popconfirm>
               <t-popconfirm content="删除文档将同步清除其所有向量切片，确认删除？" @confirm="deleteDoc(row.id)">
                 <t-link theme="danger" hover="color">删除</t-link>
               </t-popconfirm>
@@ -433,30 +469,45 @@
       </div>
     </t-drawer>
 
-    <t-drawer v-model:visible="editVisible" header="编辑文档元数据" size="440px" :close-btn="true">
+    <t-drawer v-model:visible="editVisible" header="编辑文档元数据" size="460px" :close-btn="true">
       <t-form label-align="top" class="drawer-form">
         <t-form-item label="文档标题">
           <t-input v-model="editForm.title" placeholder="请输入文档标题" />
         </t-form-item>
-        <t-form-item label="归属分类">
-          <t-select v-model="editForm.categoryId">
-            <t-option v-for="c in categories" :key="c.id" :value="c.id" :label="c.name" />
-          </t-select>
-        </t-form-item>
-        <t-form-item label="ACL 可见范围">
-          <t-select v-model="editForm.visibility">
-            <t-option value="PUBLIC" label="全员可见 (PUBLIC)" />
-            <t-option value="DEPT" label="仅本部门 (DEPT)" />
-            <t-option value="ADMIN_ONLY" label="仅管理员 (ADMIN_ONLY)" />
-          </t-select>
-        </t-form-item>
-        <t-form-item label="文档密级">
-          <t-select v-model="editForm.securityLvl">
-            <t-option value="PUBLIC" label="公开" />
-            <t-option value="INTERNAL" label="内部" />
-            <t-option value="CONFIDENTIAL" label="机密" />
-          </t-select>
-        </t-form-item>
+        <div class="form-row-2">
+          <t-form-item label="归属分类">
+            <t-select v-model="editForm.categoryId">
+              <t-option v-for="c in categories" :key="c.id" :value="c.id" :label="c.name" />
+            </t-select>
+          </t-form-item>
+          <t-form-item label="文档版本">
+            <t-input v-model="editForm.version" placeholder="如 v1.0 / v2.1" />
+          </t-form-item>
+        </div>
+        <div class="form-row-2">
+          <t-form-item label="ACL 可见范围">
+            <t-select v-model="editForm.visibility">
+              <t-option value="PUBLIC" label="全员可见 (PUBLIC)" />
+              <t-option value="DEPT" label="仅本部门 (DEPT)" />
+              <t-option value="ADMIN_ONLY" label="仅管理员 (ADMIN_ONLY)" />
+            </t-select>
+          </t-form-item>
+          <t-form-item label="文档密级">
+            <t-select v-model="editForm.securityLvl">
+              <t-option value="PUBLIC" label="公开" />
+              <t-option value="INTERNAL" label="内部" />
+              <t-option value="CONFIDENTIAL" label="机密" />
+            </t-select>
+          </t-form-item>
+        </div>
+        <div class="form-row-2">
+          <t-form-item label="生效日期">
+            <t-date-picker v-model="editForm.effectiveDate" clearable value-type="YYYY-MM-DD" style="width: 100%" />
+          </t-form-item>
+          <t-form-item label="到期日期">
+            <t-date-picker v-model="editForm.expiryDate" clearable value-type="YYYY-MM-DD" style="width: 100%" />
+          </t-form-item>
+        </div>
       </t-form>
 
       <template #footer>
@@ -465,6 +516,66 @@
           <t-button theme="primary" :loading="savingEdit" @click="submitEdit">保存变更</t-button>
         </div>
       </template>
+    </t-drawer>
+
+    <t-drawer v-model:visible="healthVisible" header="知识库健康度巡检" size="560px" :close-btn="true" :footer="false">
+      <div class="health-wrap">
+        <div class="health-head">
+          <span class="health-sub">实时巡检文档生命周期状态、即将到期预警、零切片异常及近期低质量问答</span>
+          <t-button size="small" variant="outline" :loading="loadingHealth" @click="loadHealth">
+            <template #icon><RefreshIcon /></template>
+            刷新
+          </t-button>
+        </div>
+
+        <t-skeleton v-if="loadingHealth && !healthData" animation="flashed" :row-col="[{ height: '72px' }, { height: '160px' }]" />
+
+        <template v-else-if="healthData">
+          <div class="health-kpis">
+            <div class="health-kpi">
+              <span class="hk-label">总文档</span>
+              <span class="hk-val tabular-nums">{{ healthData.totalDocs }}</span>
+            </div>
+            <div class="health-kpi">
+              <span class="hk-label">生效中</span>
+              <span class="hk-val tabular-nums ok">{{ healthData.activeDocs }}</span>
+            </div>
+            <div class="health-kpi">
+              <span class="hk-label">已废止</span>
+              <span class="hk-val tabular-nums muted">{{ healthData.deprecatedDocs }}</span>
+            </div>
+            <div class="health-kpi">
+              <span class="hk-label">即将到期</span>
+              <span class="hk-val tabular-nums" :class="{ warn: healthData.expiringSoonDocs > 0 }">{{ healthData.expiringSoonDocs }}</span>
+            </div>
+            <div class="health-kpi">
+              <span class="hk-label">零切片</span>
+              <span class="hk-val tabular-nums" :class="{ danger: healthData.zeroChunkDocs > 0 }">{{ healthData.zeroChunkDocs }}</span>
+            </div>
+          </div>
+
+          <div class="health-section">
+            <div class="health-section-title">最近点踩问答清单 ({{ healthData.recentDownvotedQueries?.length || 0 }})</div>
+            <div v-if="healthData.recentDownvotedQueries?.length" class="ys-table-wrap">
+              <t-table
+                row-key="id"
+                :data="healthData.recentDownvotedQueries"
+                :columns="downvotedColumns"
+                size="small"
+                hover
+              >
+                <template #createdAt="{ row }">
+                  <span class="mono time-cell">{{ formatDateTime(row.createdAt) }}</span>
+                </template>
+              </t-table>
+            </div>
+            <div v-else class="ys-empty">
+              <p class="ys-empty-title">暂无点踩问答记录</p>
+              <p class="ys-empty-desc">知识库近期问答反馈良好，暂未发现待优化低分回复。</p>
+            </div>
+          </div>
+        </template>
+      </div>
     </t-drawer>
 
     <t-drawer
@@ -527,7 +638,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { MessagePlugin, type PrimaryTableCol } from 'tdesign-vue-next'
 import {
@@ -541,11 +652,12 @@ import {
   LayersIcon,
   RefreshIcon,
   SearchIcon,
+  SecuredIcon,
   UploadIcon
 } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
 import { useAuthStore } from '@/stores/auth'
-import type { KbCategory, KbChunk, KnowledgeDoc, RagDebugSearchVO, SysDept } from '@/types/api'
+import type { KbCategory, KbChunk, KnowledgeDoc, RagDebugSearchVO, RagHealthDownvotedQuery, RagHealthVO, SysDept } from '@/types/api'
 import { formatDateTime, formatFileSize, securityLabel, visibilityLabel } from '@/utils/format'
 
 const route = useRoute()
@@ -562,8 +674,18 @@ const batchDeleting = ref(false)
 
 const filters = reactive({
   visibility: '',
+  effectiveStatus: '',
   keyword: ''
 })
+
+const filteredDocs = computed(() => {
+  if (!filters.effectiveStatus) return docs.value
+  return docs.value.filter((d) => (d.effectiveStatus || 'ACTIVE') === filters.effectiveStatus)
+})
+
+const healthVisible = ref(false)
+const loadingHealth = ref(false)
+const healthData = ref<RagHealthVO | null>(null)
 
 const showCategoryForm = ref(false)
 const savingCat = ref(false)
@@ -635,7 +757,10 @@ const editForm = reactive({
   title: '',
   categoryId: 1,
   visibility: 'PUBLIC',
-  securityLvl: 'INTERNAL'
+  securityLvl: 'INTERNAL',
+  version: '',
+  effectiveDate: '',
+  expiryDate: ''
 })
 
 const chunkVisible = ref(false)
@@ -650,13 +775,21 @@ const reindexForm = reactive({ chunkSize: 500, chunkOverlap: 80 })
 const columns: PrimaryTableCol<KnowledgeDoc>[] = [
   { colKey: 'row-select', type: 'multiple', width: 46 },
   { colKey: 'title', title: '文档名称', minWidth: 220, ellipsis: true },
-  { colKey: 'categoryId', title: '分类', width: 128, ellipsis: true },
-  { colKey: 'visibility', title: 'ACL 范围', width: 108 },
-  { colKey: 'securityLvl', title: '密级', width: 84 },
-  { colKey: 'chunkCount', title: '切片数', width: 84, align: 'right' },
-  { colKey: 'status', title: '状态', width: 88 },
-  { colKey: 'updatedAt', title: '更新时间', width: 156 },
-  { colKey: 'op', title: '操作', width: 170, fixed: 'right' }
+  { colKey: 'categoryId', title: '分类', width: 120, ellipsis: true },
+  { colKey: 'lifecycle', title: '版本 / 生命周期', width: 146 },
+  { colKey: 'visibility', title: 'ACL 范围', width: 104 },
+  { colKey: 'securityLvl', title: '密级', width: 80 },
+  { colKey: 'chunkCount', title: '切片数', width: 80, align: 'right' },
+  { colKey: 'status', title: '索引', width: 84 },
+  { colKey: 'updatedAt', title: '更新时间', width: 152 },
+  { colKey: 'op', title: '操作', width: 210, fixed: 'right' }
+]
+
+const downvotedColumns: PrimaryTableCol<RagHealthDownvotedQuery>[] = [
+  { colKey: 'username', title: '用户', width: 96, ellipsis: true },
+  { colKey: 'scene', title: '场景', width: 88, ellipsis: true },
+  { colKey: 'question', title: '提问内容', minWidth: 180, ellipsis: true },
+  { colKey: 'createdAt', title: '时间', width: 138 }
 ]
 
 function categoryName(id?: number) {
@@ -693,11 +826,12 @@ async function loadDocs() {
     const params: Record<string, unknown> = {}
     if (activeCategoryId.value !== null) params.categoryId = activeCategoryId.value
     if (filters.visibility) params.visibility = filters.visibility
+    if (filters.effectiveStatus) params.effectiveStatus = filters.effectiveStatus
     if (filters.keyword.trim()) params.keyword = filters.keyword.trim()
     const { data } = await request.get<ApiResult<KnowledgeDoc[]>>('/rag/docs', { params })
     docs.value = data.data || []
     selectedDocIds.value = []
-    if (activeCategoryId.value === null && !filters.visibility && !filters.keyword.trim()) {
+    if (activeCategoryId.value === null && !filters.visibility && !filters.effectiveStatus && !filters.keyword.trim()) {
       totalDocs.value = docs.value.length
     }
   } finally {
@@ -877,12 +1011,44 @@ async function submitUpload() {
   }
 }
 
+function openHealthDrawer() {
+  healthVisible.value = true
+  loadHealth()
+}
+
+async function loadHealth() {
+  loadingHealth.value = true
+  try {
+    const { data } = await request.get<ApiResult<RagHealthVO>>('/rag/health')
+    healthData.value = data.data
+  } finally {
+    loadingHealth.value = false
+  }
+}
+
+async function toggleDocStatus(doc: KnowledgeDoc) {
+  const nextStatus = doc.effectiveStatus === 'DEPRECATED' ? 'ACTIVE' : 'DEPRECATED'
+  const { data } = await request.post<ApiResult<KnowledgeDoc>>(`/rag/docs/${doc.id}/status`, null, {
+    params: { status: nextStatus }
+  })
+  doc.effectiveStatus = data.data?.effectiveStatus || nextStatus
+  MessagePlugin.success(nextStatus === 'DEPRECATED' ? '文档已标记为废止' : '文档已恢复为生效中')
+}
+
+function normalizeDateInput(val?: string) {
+  if (!val) return ''
+  return val.length >= 10 ? val.slice(0, 10) : val
+}
+
 function openEditDrawer(doc: KnowledgeDoc) {
   editingDocId.value = doc.id
   editForm.title = doc.title
   editForm.categoryId = doc.categoryId || categories.value[0]?.id || 1
   editForm.visibility = doc.visibility
   editForm.securityLvl = doc.securityLvl
+  editForm.version = doc.version || 'v1.0'
+  editForm.effectiveDate = normalizeDateInput(doc.effectiveDate)
+  editForm.expiryDate = normalizeDateInput(doc.expiryDate)
   editVisible.value = true
 }
 
@@ -897,7 +1063,10 @@ async function submitEdit() {
       title: editForm.title.trim(),
       categoryId: editForm.categoryId,
       visibility: editForm.visibility,
-      securityLvl: editForm.securityLvl
+      securityLvl: editForm.securityLvl,
+      version: editForm.version.trim() || undefined,
+      effectiveDate: editForm.effectiveDate || null,
+      expiryDate: editForm.expiryDate || null
     })
     MessagePlugin.success('文档元数据已更新')
     editVisible.value = false
@@ -1124,6 +1293,79 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.lifecycle-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.health-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.health-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.health-sub {
+  font-size: 12.5px;
+  color: var(--ys-ink-muted);
+}
+
+.health-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--ys-bg-subtle);
+}
+
+.health-kpi {
+  padding: 12px 10px;
+  border-right: 1px solid var(--ys-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.health-kpi:last-child {
+  border-right: none;
+}
+
+.hk-label {
+  font-size: 11.5px;
+  color: var(--ys-ink-muted);
+}
+
+.hk-val {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ys-ink-primary);
+}
+
+.hk-val.ok { color: var(--ys-success); }
+.hk-val.muted { color: var(--ys-ink-muted); }
+.hk-val.warn { color: var(--ys-warning); }
+.hk-val.danger { color: var(--ys-danger); }
+
+.health-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.health-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ys-ink-primary);
 }
 
 .time-cell {

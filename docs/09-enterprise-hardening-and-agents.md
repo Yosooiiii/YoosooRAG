@@ -197,6 +197,79 @@ sequenceDiagram
 
 ---
 
+## 二（续）、V6 补充落地的 10 项企业级实战方案（含代码定位）
+
+在 V5 核心加固的基础上，V6 进一步补齐了企业日常运维、知识治理、审批路由、文件安全与主动告警等 **10 项高频生产级能力**，形成完整的工程闭环：
+
+### 11. [Q31] 部门直属经理动态路由（待办按组织树隔离）
+* **痛点**：早期按 `MANAGER` 角色组抢占待办时，研发部经理能看到销售部、人事部所有人的报销/请假审批单，既破坏了组织数据边界，也容易出现跨部门误批。
+* **工程方案**：在 `OaApprovalService.listTodoTasks` 查询待办任务时，对非全局管理员的 `MANAGER` 角色实施**递归部门树隔离**：先基于当前审批人的 `deptId` 向下递归收集本部门及全部子部门 ID 集合，再比对审批单发起人所属部门，仅返回归属其管辖子树内的 `MANAGER` 候选任务；管理员或跨部门财务/法务复核角色则按既定全局候选组放行。
+* **源码定位**：`backend/src/main/java/com/yosoo/rag/module/oa/service/OaApprovalService.java`（`listTodoTasks` 递归部门树隔离逻辑）。
+
+### 12. [Q4 & Q5] 制度生命周期与版本废止（防过期制度污染 RAG）
+* **痛点**：企业制度每年修订（如《2024 差旅报销标准》升级为《2025 版》），如果旧版文件仍留在向量库里参与召回，大模型极易给出已废止的旧标准，引发财务或合规纠纷。
+* **工程方案**：
+  1. **元数据生命周期建模**：在 `kb_document` 表扩展 `version`（版本号）、`effective_status`（生效状态，如生效/已废止）、`effective_date`（生效日期）与 `expiry_date`（失效/到期日期）字段，支持文档版本迭代与一键废止；
+  2. **检索层自动过滤**：`HybridRetriever` 在执行向量与全文混合检索时，自动拼接生命周期过滤条件，**默认剔除已废止（非生效状态）及已过 `expiry_date` 的过期文档**，保证只有现行有效制度进入 LLM 上下文。
+* **源码定位**：`sql/init.sql` / `schema-h2.sql`（`kb_document` 生命周期字段）、`backend/src/main/java/com/yosoo/rag/module/rag/pipeline/HybridRetriever.java`（混合检索过滤逻辑）及 `KnowledgeDocService.java`。
+
+### 13. [Q7] SHA-256 文档内容去重（阻断重复切片污染）
+* **痛点**：不同员工常将同一份 PDF 改个文件名重复上传（如 `报销制度.pdf` 与 `报销制度(最终版).pdf`），导致向量库产生大量重复切片，不仅浪费 Embedding 算力与存储，还会挤占 Top-K 召回名额。
+* **工程方案**：在 `KnowledgeDocService.uploadAndIndex` 入库索引前，对上传文件字节流计算 **SHA-256 内容指纹**，并校验当前知识库中是否已存在相同哈希且处于生效状态的文档；若命中重复，直接阻断上传并提示已存在的文档信息，从源头杜绝冗余切片。
+* **源码定位**：`backend/src/main/java/com/yosoo/rag/module/rag/service/KnowledgeDocService.java`（`uploadAndIndex` SHA-256 去重校验）。
+
+### 14. [Q15] 知识库健康度巡检与差评闭环
+* **痛点**：知识库上线后容易沦为“只传不管的垃圾堆”——扫描件解析出 0 个切片无人知晓、制度即将到期无人续期、员工频繁点踩（差评）的问题长期无人补录文档。
+* **工程方案**：
+  1. **巡检聚合接口**：提供 `GET /api/rag/health` 接口，一站式统计并聚合三大核心风险指标：**零切片异常文档**（疑似纯图扫描件或解析失败）、**即将到期/已过期制度**、以及**近期被用户点踩的差评问答记录**；
+  2. **可视化治理抽屉**：在知识库管理页 `KnowledgeView.vue` 新增「健康度巡检」抽屉，管理员可直观定位问题文档与差评问题，快速执行重传、更新版本或补充知识，形成“反馈 -> 巡检 -> 治理”闭环。
+* **源码定位**：`backend/src/main/java/com/yosoo/rag/module/rag/controller/RagChatController.java`（或 RAG 健康度接口 `GET /api/rag/health`）与 `frontend/src/views/KnowledgeView.vue`。
+
+### 15. [Q18] 多轮对话上下文查询改写（解决短追问指代消解）
+* **痛点**：真实多轮对话中，用户第一轮问“研发部出差住宿标准是多少？”，第二轮常只追问“那打车呢？”或“需要提前多久审批？”。如果直接拿“那打车呢？”去做向量检索，因缺少主语和业务上下文，几乎无法召回正确制度切片。
+* **工程方案**：在 `RagChatService.buildContextualRetrievalQuery` 中结合当前会话的近期历史问答上下文，对短追问或含指代词的输入进行**上下文查询改写**（将隐含主题、部门或业务实体补全为独立完整的检索语句），再将改写后的查询送入 `HybridRetriever`，显著提升多轮追问的召回精准度。
+* **源码定位**：`backend/src/main/java/com/yosoo/rag/module/rag/service/RagChatService.java`（`buildContextualRetrievalQuery` 方法）。
+
+### 16. [Q61] 员工 CSV 批量导入（中小企快速初始化组织）
+* **痛点**：企业上线初期往往需要录入几十上百名员工，逐个在后台弹窗手工新建账号效率极低且易出错。
+* **工程方案**：
+  1. **标准模板下载**：`GET /api/admin/users/import-template` 生成带表头与示例行的标准 UTF-8 CSV 模板；
+  2. **批量校验与导入**：`POST /api/admin/users/import` 解析上传的 CSV 文件，逐行校验账号唯一性、部门归属、角色合法性与密码策略，支持批量落库并返回成功/失败明细汇总；
+  3. **前端引导抽屉**：在组织管理页 `OrgAdminView.vue` 提供「批量导入」抽屉，支持一键下载模板、拖拽上传 CSV 并即时展示导入结果报告。
+* **源码定位**：`backend/src/main/java/com/yosoo/rag/module/system/controller/AdminController.java`（`GET /api/admin/users/import-template`、`POST /api/admin/users/import`）与 `frontend/src/views/OrgAdminView.vue`。
+
+### 17. [Q85] 文件魔数（Magic Bytes）真实类型校验
+* **痛点**：仅依赖文件名后缀（`.pdf`、`.docx`、`.png`）校验极易被绕过——攻击者可将恶意可执行脚本或伪造文件重命名为 `test.pdf` 上传，诱发解析器漏洞或存储安全隐患。
+* **工程方案**：封装 `FileMagicUtil.validateMagicBytes(ext, bytes)`，在文件上传入库前读取二进制文件头魔数进行真实格式核验：
+  * `pdf`：必须以 ASCII `%PDF` 开头；
+  * `docx` / `xlsx`：必须匹配 OOXML/ZIP 魔数 `50 4B 03 04`；
+  * `png`：必须匹配 `89 50 4E 47`；
+  * `jpg` / `jpeg`：必须匹配 `FF D8 FF`。
+  文件头不符直接抛出 `ErrorCode.FILE_INVALID` 阻断上传，防伪装扩展名木马进入系统。
+* **源码定位**：`backend/src/main/java/com/yosoo/rag/common/util/FileMagicUtil.java`（`validateMagicBytes`）及知识库/文件存储上传入口。
+
+### 18. [Q89] 恶意 IP 一键封禁与会话连坐踢出
+* **痛点**：当登录日志中发现某个外部异常 IP 高频爆破密码或疑似凭据撞库时，仅靠事后查看日志无法止损；即使拉黑 IP，若该 IP 此前已成功撞库拿到有效 JWT，攻击者仍能继续调用接口。
+* **工程方案**：
+  1. **IP 封禁服务 (`IpBlockService`)**：支持封禁/解封指定 IP（含封禁原因与有效期管理），并在封禁生效时联动**在线会话管理连坐踢出**该 IP 关联的所有已登录活跃会话（吊销 JWT）；
+  2. **登录入口拦截 (`AuthService`)**：用户登录认证最前置阶段先校验客户端 IP 是否处于封禁名单，命中即直接拒绝登录；
+  3. **安全运营闭环 (`LoginLogView.vue`)**：在登录日志页面对失败记录提供「一键封禁该 IP」操作按钮，实现从异常发现到阻断止损的秒级响应。
+* **源码定位**：`IpBlockService`、`backend/src/main/java/com/yosoo/rag/module/system/service/AuthService.java` 与 `frontend/src/views/LoginLogView.vue`。
+
+### 19. [Q93] 安全与高风险告警 Webhook 推送（钉钉 / 企微机器人）
+* **痛点**：系统出现恶意 IP 封禁、审批 AI 识别出高风险违规、或服务器资源异常时，若只安静地写在后台日志表里，管理员不主动登录控制台根本无法第一时间感知。
+* **工程方案**：实现异步非阻塞的 `AlertWebhookService`，通过系统配置读取告警 Webhook 地址（兼容钉钉自定义机器人与企业微信群机器人消息格式），在触发安全事件或高风险审批告警时异步推送结构化告警卡片（含事件级别、摘要、操作人/IP 与时间），不阻塞主业务链路；并在 `ServerMonitorView.vue` 服务器监控页提供「发送测试告警」按钮，方便运维一键验证通道连通性。
+* **源码定位**：`AlertWebhookService` 与 `frontend/src/views/ServerMonitorView.vue`。
+
+### 20. [Q49 & Q52] 公文直转 OA 审批与法务免责声明
+* **痛点**：员工在 AI 公文工坊起草完请示、合同或报销说明后，还需手动复制粘贴到 OA 审批页重新填表，流程割裂；同时 AI 对合同或制度出具合规审查意见时，若无明确免责边界提示，业务人员可能将 AI 辅助建议误当成正式法务终审结论。
+* **工程方案**：
+  1. **公文直转 OA 预填流转（Q49）**：在 `DocStudioView.vue` 公文工坊增加「一键转 OA 审批」动作，携带公文标题、正文摘要及建议单据类型跳转至 `ApprovalView.vue`，自动打开新建审批弹窗并预填表单字段，打通“AI 起草 -> 流程送审”最后一公里；
+  2. **合规审查免责提示（Q52）**：在 AI 合规预审结果与公文审查区域显式展示标准化法务/合规免责声明，明确提示“AI 审查结果仅供内部辅助参考，不构成正式法律或财务终审意见，重大事项请以专业法务/财务人员复核为准”，清晰界定人机责任边界。
+* **源码定位**：`frontend/src/views/DocStudioView.vue` 与 `frontend/src/views/ApprovalView.vue`。
+
+---
+
 ## 三、面向中大型企业后续进阶改造方案速查（学习蓝图）
 
 当项目从中小企业（50~500 人、单机 2C2G）迈向中大型企业（数千人、多节点高可用、强集成）时，以下 5 个高频架构演进方向可直接作为你的**二次开发指南**与**技术面试答题框架**：

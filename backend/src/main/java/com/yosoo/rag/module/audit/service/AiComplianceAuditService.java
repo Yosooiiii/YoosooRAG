@@ -3,6 +3,7 @@ package com.yosoo.rag.module.audit.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yosoo.rag.common.config.YosooProperties;
 import com.yosoo.rag.common.security.LoginUser;
+import com.yosoo.rag.module.agent.service.LlmProviderService;
 import com.yosoo.rag.module.audit.dto.ComplianceAuditResult;
 import com.yosoo.rag.module.oa.entity.OaApprovalOrder;
 import com.yosoo.rag.module.rag.dto.RagCitation;
@@ -37,6 +38,7 @@ public class AiComplianceAuditService {
     private final SysConfigService sysConfigService;
     private final YosooProperties properties;
     private final ObjectProvider<ChatClient.Builder> chatClientBuilderProvider;
+    private final ObjectProvider<LlmProviderService> llmProviderServiceProvider;
     private final ObjectMapper objectMapper;
 
     public ComplianceAuditResult auditOrder(OaApprovalOrder order) {
@@ -79,6 +81,15 @@ public class AiComplianceAuditService {
         ragChatService.logAiQuery(principal, "OA_AUDIT", question, preview, citations, startMs, "SUCCESS", null);
     }
 
+    private ChatClient resolveChatClient() {
+        LlmProviderService providerSvc = llmProviderServiceProvider.getIfAvailable();
+        if (providerSvc != null) {
+            return providerSvc.buildChatClient(null, null, null, null);
+        }
+        ChatClient.Builder builder = chatClientBuilderProvider.getIfAvailable();
+        return builder != null ? builder.build() : null;
+    }
+
     private ComplianceAuditResult callLlmAudit(String bizType,
                                                OaApprovalOrder order,
                                                List<RagCitation> citations,
@@ -87,8 +98,8 @@ public class AiComplianceAuditService {
                                                BigDecimal tier3Limit,
                                                BigDecimal largeThreshold) {
         try {
-            ChatClient.Builder builder = chatClientBuilderProvider.getIfAvailable();
-            if (builder == null) {
+            ChatClient chatClient = resolveChatClient();
+            if (chatClient == null) {
                 return null;
             }
 
@@ -138,7 +149,7 @@ public class AiComplianceAuditService {
                     safeStr(order.getReason())
             );
 
-            String raw = builder.build()
+            String raw = chatClient
                     .prompt()
                     .system(SYSTEM_PROMPT)
                     .user(prompt)

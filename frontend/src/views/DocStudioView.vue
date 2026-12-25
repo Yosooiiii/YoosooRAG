@@ -80,6 +80,11 @@
             保存草稿
           </t-button>
 
+          <t-button size="small" variant="outline" @click="transferToApproval">
+            <template #icon><TaskCheckedIcon /></template>
+            转发起 OA 审批
+          </t-button>
+
           <t-button size="small" theme="primary" @click="openPublishDrawer">
             <template #icon><UploadIcon /></template>
             发布至知识库
@@ -180,6 +185,10 @@
       :footer="false"
     >
       <div class="review-body">
+        <t-alert
+          theme="warning"
+          message="免责声明：AI 合规审查意见仅供内部参考，正式签约或发文前请由法务与业务主管终审确认。"
+        />
         <t-skeleton v-if="reviewing" animation="flashed" :row-col="[{ height: '80px' }, { height: '140px' }, { height: '100px' }]" />
         <template v-else>
           <div v-if="reviewCitations.length > 0" class="review-cits">
@@ -248,7 +257,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   AddIcon,
@@ -258,6 +267,7 @@ import {
   FileEditIcon,
   SaveIcon,
   SecuredIcon,
+  TaskCheckedIcon,
   UploadIcon
 } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
@@ -266,6 +276,7 @@ import { docTypeLabel, formatDateTime } from '@/utils/format'
 import { renderSafeMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
+const router = useRouter()
 
 const drafts = ref<AiDocDraft[]>([])
 const categories = ref<KbCategory[]>([])
@@ -462,6 +473,21 @@ async function submitPublishKb() {
   } finally {
     publishing.value = false
   }
+}
+
+function transferToApproval() {
+  const title = editor.title.trim() || '公文审批申请'
+  const bizType = editor.docType === 'CONTRACT' ? 'CONTRACT' : 'CONTRACT'
+  const excerpt = editor.content.trim().slice(0, 300)
+  const reason = excerpt || `来自 AI 公文写作台的《${title}》审批申请`
+  router.push({
+    path: '/approvals',
+    query: {
+      prefillTitle: title,
+      prefillBizType: bizType,
+      prefillReason: reason
+    }
+  })
 }
 
 async function copyMarkdown() {

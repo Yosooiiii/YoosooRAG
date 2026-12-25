@@ -6,6 +6,7 @@ import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.module.audit.dto.ComplianceAuditResult;
 import com.yosoo.rag.module.audit.service.AiComplianceAuditService;
+import com.yosoo.rag.module.monitor.service.AlertWebhookService;
 import com.yosoo.rag.module.oa.dto.ApprovalTaskVO;
 import com.yosoo.rag.module.oa.dto.BatchCompleteRequest;
 import com.yosoo.rag.module.oa.dto.CompleteTaskRequest;
@@ -15,7 +16,9 @@ import com.yosoo.rag.module.oa.dto.SubmitApprovalRequest;
 import com.yosoo.rag.module.oa.dto.TransferTaskRequest;
 import com.yosoo.rag.module.oa.entity.OaApprovalOrder;
 import com.yosoo.rag.module.oa.mapper.OaApprovalOrderMapper;
+import com.yosoo.rag.module.system.entity.SysDept;
 import com.yosoo.rag.module.system.entity.SysUser;
+import com.yosoo.rag.module.system.mapper.SysDeptMapper;
 import com.yosoo.rag.module.system.mapper.SysUserMapper;
 import com.yosoo.rag.module.system.service.AuditLogService;
 import com.yosoo.rag.module.system.service.NotificationService;
@@ -29,6 +32,7 @@ import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.task.Comment;
 import org.flowable.task.api.Task;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -36,9 +40,13 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -55,6 +63,7 @@ public class OaApprovalService {
 
     private final OaApprovalOrderMapper orderMapper;
     private final SysUserMapper userMapper;
+    private final SysDeptMapper deptMapper;
     private final RepositoryService repositoryService;
     private final RuntimeService runtimeService;
     private final TaskService taskService;
@@ -62,6 +71,7 @@ public class OaApprovalService {
     private final AiComplianceAuditService auditService;
     private final AuditLogService auditLogService;
     private final NotificationService notificationService;
+    private final ObjectProvider<AlertWebhookService> alertWebhookProvider;
 
     @Transactional(rollbackFor = Exception.class)
     public OaApprovalOrder submitOrder(SubmitApprovalRequest req, LoginUser user) {
@@ -139,6 +149,13 @@ public class OaApprovalService {
                     StringUtils.hasText(updated.getAiAuditSummary()) ? updated.getAiAuditSummary() : "请重点复核合规风险");
             notificationService.notifyRole("ADMIN", "RISK_ALERT", riskTitle, riskContent, "OA_ORDER", updated.getId());
             notificationService.notifyRole("FINANCE", "RISK_ALERT", riskTitle, riskContent, "OA_ORDER", updated.getId());
+            try {
+                AlertWebhookService webhook = alertWebhookProvider.getIfAvailable();
+                if (webhook != null) {
+                    webhook.sendAlert(riskTitle, riskContent);
+                }
+            } catch (Exception ignored) {
+            }
         }
         return updated;
     }
@@ -168,42 +185,80 @@ public class OaApprovalService {
         return order;
     }
 
-    public List<ApprovalTaskVO> listTodoTasks(LoginUser user) {
+    public List<ApprovalTaskVO> listTodoTasks(LoginUser approver) {
         Map<String, Task> taskMap = new LinkedHashMap<>();
 
-        if (StringUtils.hasText(user.getRoleCode())) {
+        if (StringUtils.hasText(approver.getRoleCode())) {
             taskService.createTaskQuery()
-                    .taskCandidateGroup(user.getRoleCode())
+                    .taskCandidateGroup(approver.getRoleCode())
                     .orderByTaskCreateTime().desc()
                     .list()
                     .forEach(t -> taskMap.put(t.getId(), t));
         }
 
-        if (StringUtils.hasText(user.getUsername())) {
+        if (StringUtils.hasText(approver.getUsername())) {
             taskService.createTaskQuery()
-                    .taskAssignee(user.getUsername())
+                    .taskAssignee(approver.getUsername())
                     .orderByTaskCreateTime().desc()
                     .list()
                     .forEach(t -> taskMap.putIfAbsent(t.getId(), t));
         }
 
-        return taskMap.values().stream()
+        Set<Long> managedDeptIds = "MANAGER".equalsIgnoreCase(approver.getRoleCode())
+                ? resolveManagedDeptIds(approver.getDeptId())
+                : null;
+
+        List<ApprovalTaskVO> result = new ArrayList<>();
+        List<Task> sortedTasks = taskMap.values().stream()
                 .sorted(Comparator.comparing(Task::getCreateTime, Comparator.nullsLast(Comparator.reverseOrder())))
-                .map(task -> {
-                    OaApprovalOrder order = orderMapper.selectOne(
-                            new LambdaQueryWrapper<OaApprovalOrder>()
-                                    .eq(OaApprovalOrder::getProcessInstanceId, task.getProcessInstanceId())
-                    );
-                    return ApprovalTaskVO.builder()
-                            .taskId(task.getId())
-                            .taskName(task.getName())
-                            .assignee(task.getAssignee())
-                            .processInstanceId(task.getProcessInstanceId())
-                            .createTime(task.getCreateTime())
-                            .order(order)
-                            .build();
-                })
                 .toList();
+
+        for (Task task : sortedTasks) {
+            OaApprovalOrder order = orderMapper.selectOne(
+                    new LambdaQueryWrapper<OaApprovalOrder>()
+                            .eq(OaApprovalOrder::getProcessInstanceId, task.getProcessInstanceId())
+            );
+            if (managedDeptIds != null) {
+                boolean directAssignee = approver.getUsername() != null && approver.getUsername().equals(task.getAssignee());
+                if (!directAssignee && order != null && !managedDeptIds.contains(order.getDeptId())) {
+                    continue;
+                }
+            }
+            result.add(ApprovalTaskVO.builder()
+                    .taskId(task.getId())
+                    .taskName(task.getName())
+                    .assignee(task.getAssignee())
+                    .processInstanceId(task.getProcessInstanceId())
+                    .createTime(task.getCreateTime())
+                    .order(order)
+                    .build());
+        }
+        return result;
+    }
+
+    private Set<Long> resolveManagedDeptIds(Long rootDeptId) {
+        if (rootDeptId == null) {
+            return Set.of();
+        }
+        List<SysDept> allDepts = deptMapper.selectList(null);
+        Map<Long, List<Long>> childrenMap = new HashMap<>();
+        for (SysDept d : allDepts) {
+            long pid = d.getParentId() != null ? d.getParentId() : 0L;
+            childrenMap.computeIfAbsent(pid, k -> new ArrayList<>()).add(d.getId());
+        }
+        Set<Long> result = new LinkedHashSet<>();
+        Deque<Long> queue = new ArrayDeque<>();
+        queue.add(rootDeptId);
+        while (!queue.isEmpty()) {
+            Long current = queue.poll();
+            if (result.add(current)) {
+                List<Long> children = childrenMap.get(current);
+                if (children != null) {
+                    queue.addAll(children);
+                }
+            }
+        }
+        return result;
     }
 
     public List<ProcessTimelineVO> getTimeline(Long orderId) {

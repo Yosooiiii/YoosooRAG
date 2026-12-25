@@ -8,10 +8,16 @@
           <t-switch v-model="auto" size="small" />
           <span class="mon-muted">自动刷新 (5s)</span>
         </div>
-        <t-button variant="outline" :loading="loading" @click="load">
-          <template #icon><RefreshIcon /></template>
-          刷新
-        </t-button>
+        <div class="ys-toolbar-group">
+          <t-button variant="outline" :loading="testingAlert" @click="sendTestAlert">
+            <template #icon><NotificationIcon /></template>
+            发送测试告警
+          </t-button>
+          <t-button variant="outline" :loading="loading" @click="load">
+            <template #icon><RefreshIcon /></template>
+            刷新
+          </t-button>
+        </div>
       </div>
 
       <t-skeleton v-if="!m" animation="flashed" :row-col="[{ height: '64px' }, { height: '160px' }, { height: '160px' }]" />
@@ -137,14 +143,15 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { PrimaryTableCol } from 'tdesign-vue-next'
-import { RefreshIcon } from 'tdesign-icons-vue-next'
+import { MessagePlugin, type PrimaryTableCol } from 'tdesign-vue-next'
+import { NotificationIcon, RefreshIcon } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
 import LineChart from '@/components/LineChart.vue'
 import type { ServerHistoryPoint, ServerMetrics } from '@/types/api'
 import { formatDateTime, formatDuration, formatNumber } from '@/utils/format'
 
 const loading = ref(false)
+const testingAlert = ref(false)
 const auto = ref(true)
 const m = ref<ServerMetrics | null>(null)
 const history = ref<ServerHistoryPoint[]>([])
@@ -179,6 +186,21 @@ const clampPct = (r?: number) => Math.round(Math.min(100, Math.max(0, Number(r) 
 const fmtPct = (v?: number) => (v === undefined || v === null || v < 0 ? '-' : `${Number(v).toFixed(1)}%`)
 const last = (k: keyof ServerHistoryPoint) => (history.value.length ? history.value[history.value.length - 1][k] : '-')
 const spark = (k: keyof ServerHistoryPoint, color: string) => ({ name: k, color, fill: true, values: history.value.map((p) => Number(p[k]) || 0) })
+
+async function sendTestAlert() {
+  testingAlert.value = true
+  try {
+    const { data } = await request.post<ApiResult<{ delivered: boolean; message: string }>>('/monitor/alerts/test')
+    const res = data.data
+    if (res?.delivered) {
+      MessagePlugin.success(res.message || '测试告警已发送')
+    } else {
+      MessagePlugin.warning(res?.message || '测试告警未送达，请检查告警通道配置')
+    }
+  } finally {
+    testingAlert.value = false
+  }
+}
 
 async function load() {
   loading.value = true

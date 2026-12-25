@@ -34,9 +34,63 @@
               <span class="name mono">{{ it.ip }}</span>
               <span class="num">{{ it.count }}</span>
               <span class="bar"><b :style="{ width: `${(it.count / maxFail) * 100}%`, background: 'var(--ys-danger)' }" /></span>
+              <template v-if="authStore.isAdmin">
+                <t-tag v-if="blockedIps.includes(it.ip)" size="small" variant="light" theme="danger">已封禁</t-tag>
+                <t-popconfirm
+                  v-else
+                  :content="`确认封禁 IP ${it.ip} 并立即踢出其在线会话？`"
+                  @confirm="banIp(it.ip)"
+                >
+                  <t-button size="small" variant="text" theme="danger" :loading="banningIp === it.ip">封禁</t-button>
+                </t-popconfirm>
+              </template>
             </li>
           </ul>
           <span v-else class="mon-muted">暂无失败记录</span>
+        </div>
+      </div>
+
+      <div class="blocked-strip">
+        <div class="blocked-left">
+          <span class="blocked-title">
+            <LockOnIcon size="14px" />
+            已封禁 IP ({{ blockedIps.length }})
+          </span>
+          <div v-if="blockedIps.length > 0" class="blocked-pills">
+            <t-tag
+              v-for="ip in blockedIps"
+              :key="ip"
+              size="small"
+              variant="light"
+              theme="danger"
+              :closable="authStore.isAdmin"
+              class="mono"
+              @close="unblockIp(ip)"
+            >
+              {{ ip }}
+            </t-tag>
+          </div>
+          <span v-else class="mon-muted">当前无封禁 IP</span>
+        </div>
+
+        <div v-if="authStore.isAdmin" class="blocked-quick-ban">
+          <t-input
+            v-model="manualBanIp"
+            size="small"
+            clearable
+            placeholder="输入 IP 手动封禁..."
+            style="width: 180px"
+            @enter="banIp(manualBanIp)"
+          />
+          <t-button
+            size="small"
+            theme="danger"
+            variant="outline"
+            :loading="Boolean(banningIp) && banningIp === manualBanIp.trim()"
+            @click="banIp(manualBanIp)"
+          >
+            封禁 IP
+          </t-button>
         </div>
       </div>
 
@@ -94,16 +148,21 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import type { PrimaryTableCol } from 'tdesign-vue-next'
-import { LoginIcon, RefreshIcon, SearchIcon } from 'tdesign-icons-vue-next'
+import { MessagePlugin, type PrimaryTableCol } from 'tdesign-vue-next'
+import { LockOnIcon, LoginIcon, RefreshIcon, SearchIcon } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
+import { useAuthStore } from '@/stores/auth'
 import LineChart from '@/components/LineChart.vue'
 import type { LoginLog, LoginLogStats, PageResult } from '@/types/api'
 import { formatDateTime, formatNumber } from '@/utils/format'
 
+const authStore = useAuthStore()
 const loading = ref(false)
 const logs = ref<LoginLog[]>([])
 const stats = ref<LoginLogStats | null>(null)
+const blockedIps = ref<string[]>([])
+const manualBanIp = ref('')
+const banningIp = ref('')
 const filters = reactive({ status: '', keyword: '' })
 const pagination = reactive({ pageNum: 1, pageSize: 15, total: 0 })
 
@@ -138,6 +197,40 @@ async function loadStats() {
   stats.value = data.data
 }
 
+async function loadBlockedIps() {
+  try {
+    const { data } = await request.get<ApiResult<string[]>>('/monitor/security/blocked-ips')
+    blockedIps.value = data.data || []
+  } catch {
+    blockedIps.value = []
+  }
+}
+
+async function banIp(rawIp: string) {
+  const ip = rawIp.trim()
+  if (!ip) {
+    MessagePlugin.warning('请输入要封禁的 IP 地址')
+    return
+  }
+  banningIp.value = ip
+  try {
+    await request.post('/monitor/security/block-ip', { ip })
+    MessagePlugin.success(`已封禁 IP ${ip} 并强制下线相关会话`)
+    if (manualBanIp.value.trim() === ip) {
+      manualBanIp.value = ''
+    }
+    await loadBlockedIps()
+  } finally {
+    banningIp.value = ''
+  }
+}
+
+async function unblockIp(ip: string) {
+  await request.delete('/monitor/security/block-ip', { params: { ip } })
+  MessagePlugin.success(`已解除 IP ${ip} 封禁`)
+  await loadBlockedIps()
+}
+
 async function loadLogs() {
   loading.value = true
   try {
@@ -159,8 +252,55 @@ function resetAndLoad() {
 
 function refresh() {
   loadStats()
+  loadBlockedIps()
   loadLogs()
 }
 
 onMounted(refresh)
 </script>
+
+<style scoped>
+.blocked-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--ys-border);
+  border-radius: 8px;
+  background: var(--ys-bg-subtle);
+}
+
+.blocked-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.blocked-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ys-ink-primary);
+  white-space: nowrap;
+}
+
+.blocked-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.blocked-quick-ban {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+</style>

@@ -8,6 +8,8 @@ import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.SecurityContextHelper;
 import com.yosoo.rag.module.monitor.entity.AiQueryLog;
 import com.yosoo.rag.module.monitor.service.AiQueryLogService;
+import com.yosoo.rag.module.monitor.service.AlertWebhookService;
+import com.yosoo.rag.module.monitor.service.IpBlockService;
 import com.yosoo.rag.module.monitor.service.MonitorService;
 import com.yosoo.rag.module.monitor.vo.OnlineSessionVO;
 import com.yosoo.rag.module.monitor.vo.ServerMetricsVO;
@@ -28,6 +30,8 @@ public class MonitorController {
 
     private final MonitorService monitorService;
     private final AiQueryLogService aiQueryLogService;
+    private final IpBlockService ipBlockService;
+    private final AlertWebhookService alertWebhookService;
 
     @GetMapping("/online")
     @PreAuthorize("@ss.hasPerm('monitor:online:list')")
@@ -104,5 +108,33 @@ public class MonitorController {
     @PreAuthorize("@ss.hasPerm('monitor:server:list')")
     public Result<List<Map<String, Object>>> serverHistory() {
         return Result.ok(monitorService.metricHistory());
+    }
+
+    @GetMapping("/security/blocked-ips")
+    @PreAuthorize("@ss.hasPerm('monitor:online:list')")
+    public Result<List<String>> blockedIps() {
+        return Result.ok(ipBlockService.listBlockedIps());
+    }
+
+    @PostMapping("/security/block-ip")
+    @PreAuthorize("@ss.hasPerm('monitor:online:kick')")
+    @AuditLog(module = "MONITOR", action = "BLOCK_IP")
+    public Result<Map<String, Object>> blockIp(@RequestBody Map<String, String> body) {
+        String ip = body != null ? body.get("ip") : null;
+        return Result.ok(ipBlockService.blockIp(ip, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @DeleteMapping("/security/block-ip")
+    @PreAuthorize("@ss.hasPerm('monitor:online:kick')")
+    @AuditLog(module = "MONITOR", action = "UNBLOCK_IP")
+    public Result<List<String>> unblockIp(@RequestParam String ip) {
+        return Result.ok(ipBlockService.unblockIp(ip, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @PostMapping("/alerts/test")
+    @PreAuthorize("@ss.hasPerm('sys:config:edit')")
+    @AuditLog(module = "MONITOR", action = "TEST_ALERT_WEBHOOK")
+    public Result<Map<String, Object>> testAlert() {
+        return Result.ok(alertWebhookService.sendTestAlert(SecurityContextHelper.getCurrentUser()));
     }
 }
