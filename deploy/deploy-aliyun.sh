@@ -2,10 +2,10 @@
 set -euo pipefail
 
 echo "=================================================="
-echo "  YoosooRAG V6 - 阿里云 2C2G 一键部署脚本"
+echo "  YoosooRAG V6 - 阿里云低配服务器（1G/2G 内存）一键部署脚本"
 echo "=================================================="
 
-# 1. 开启 2GB Swap（防止 2C2G 构建 Maven / Vite 时内存 OOM）
+# 1. 开启 2GB Swap（1G 内存运行/构建必需）
 if ! swapon --show | grep -q "/swapfile"; then
   echo "[1/4] 正在创建 2GB Swap 交换分区..."
   fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048
@@ -13,6 +13,7 @@ if ! swapon --show | grep -q "/swapfile"; then
   mkswap /swapfile
   swapon /swapfile
   grep -q "/swapfile" /etc/fstab || echo "/swapfile none swap sw 0 0" >> /etc/fstab
+  sysctl -w vm.swappiness=20 >/dev/null 2>&1 || true
 else
   echo "[1/4] Swap 已存在，跳过。"
 fi
@@ -52,7 +53,7 @@ POSTGRES_DB=yosoo_rag
 POSTGRES_USER=yosoo
 POSTGRES_PASSWORD=${RAND_DB_PASS}
 JWT_SECRET=${RAND_JWT}
-DB_POOL_MAX=10
+DB_POOL_MAX=6
 
 AI_MOCK_ENABLED=false
 AI_BASE_URL=https://api.deepseek.com

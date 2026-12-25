@@ -1,27 +1,32 @@
-# YoosooRAG V2 Production Stack — Tuned for 2C2G Alibaba Cloud ECS
-# Memory Budget: Postgres (350M) + Backend (900M) + Nginx (128M) = ~1.38GB (< 2GB)
+# YoosooRAG V6 Production Stack — Tuned for 1GB RAM (+ 2GB Swap) Alibaba Cloud ECS
+# Memory Budget (Physical): Postgres (160M) + Backend (580M) + Nginx (64M) = ~804MB (< 1GB)
 # Usage:
 #   cp .env.example .env && vim .env
-#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml build frontend
+#   docker compose -f docker-compose.prod.yml build backend
+#   docker compose -f docker-compose.prod.yml up -d
 
 services:
   postgres:
     image: pgvector/pgvector:pg16
     container_name: yosoo-postgres-prod
     restart: unless-stopped
-    mem_limit: 350m
+    mem_limit: 160m
+    memswap_limit: 320m
     command:
       - postgres
       - -c
-      - shared_buffers=128MB
+      - shared_buffers=32MB
       - -c
-      - max_connections=50
+      - max_connections=25
       - -c
-      - work_mem=4MB
+      - work_mem=2MB
       - -c
-      - maintenance_work_mem=32MB
+      - maintenance_work_mem=16MB
       - -c
-      - effective_cache_size=256MB
+      - effective_cache_size=96MB
+      - -c
+      - wal_buffers=2MB
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-yosoo_rag}
       POSTGRES_USER: ${POSTGRES_USER:-yosoo}
@@ -50,7 +55,8 @@ services:
     container_name: yosoo-backend-prod
     restart: unless-stopped
     stop_grace_period: 30s
-    mem_limit: 900m
+    mem_limit: 580m
+    memswap_limit: 1200m
     depends_on:
       postgres:
         condition: service_healthy
@@ -60,7 +66,7 @@ services:
       SERVER_PORT: 8080
       DB_HOST: postgres
       DB_PORT: 5432
-      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+      DB_POOL_MAX: ${DB_POOL_MAX:-6}
       STORAGE_LOCAL_DIR: /app/uploads
       POSTGRES_DB: ${POSTGRES_DB:-yosoo_rag}
       POSTGRES_USER: ${POSTGRES_USER:-yosoo}
@@ -73,7 +79,7 @@ services:
       AI_EMBEDDING_PROVIDER: ${AI_EMBEDDING_PROVIDER:-none}
       AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-BAAI/bge-m3}
       AI_EMBEDDING_DIMENSIONS: ${AI_EMBEDDING_DIMENSIONS:-1024}
-      JAVA_OPTS: "-Xms256m -Xmx640m -XX:+UseG1GC -XX:MaxMetaspaceSize=192m -Djava.security.egd=file:/dev/./urandom"
+      JAVA_OPTS: "-Xms128m -Xmx384m -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=64m -Djava.security.egd=file:/dev/./urandom"
     volumes:
       - backend_uploads:/app/uploads
     networks:
@@ -82,7 +88,7 @@ services:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/health || exit 1"]
       interval: 30s
       timeout: 5s
-      start_period: 45s
+      start_period: 75s
       retries: 3
     logging:
       driver: json-file
@@ -96,7 +102,8 @@ services:
       dockerfile: frontend/Dockerfile
     container_name: yosoo-frontend-prod
     restart: unless-stopped
-    mem_limit: 128m
+    mem_limit: 64m
+    memswap_limit: 128m
     depends_on:
       backend:
         condition: service_healthy

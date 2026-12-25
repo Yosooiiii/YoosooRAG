@@ -5,7 +5,7 @@ FROM maven:3.9.9-eclipse-temurin-21 AS builder
 
 WORKDIR /build
 
-ENV MAVEN_OPTS="-Xmx768m -XX:+UseSerialGC"
+ENV MAVEN_OPTS="-Xmx640m -XX:+UseSerialGC"
 
 # Configure Aliyun Maven mirror inline for fast, reliable builds in China
 RUN mkdir -p /root/.m2 && cat <<'EOF' > /root/.m2/settings.xml
@@ -55,7 +55,7 @@ USER yosoo
 # Supports both standard 8080 (ECS/Docker) and 7860 (Hugging Face Spaces via SERVER_PORT=7860)
 ENV TZ=Asia/Shanghai \
     SERVER_PORT=8080 \
-    JAVA_OPTS="-Xms256m -Xmx640m -XX:+UseG1GC -XX:MaxMetaspaceSize=192m -Djava.security.egd=file:/dev/./urandom"
+    JAVA_OPTS="-Xms128m -Xmx384m -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=64m -Djava.security.egd=file:/dev/./urandom"
 
 EXPOSE 8080
 
