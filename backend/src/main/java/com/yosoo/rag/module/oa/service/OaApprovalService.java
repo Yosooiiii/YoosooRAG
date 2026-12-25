@@ -66,7 +66,9 @@ public class OaApprovalService {
     @Transactional(rollbackFor = Exception.class)
     public OaApprovalOrder submitOrder(SubmitApprovalRequest req, LoginUser user) {
         String bizType = StringUtils.hasText(req.getBizType()) ? req.getBizType().trim().toUpperCase() : "EXPENSE";
-        String processKey = resolveProcessKey(bizType);
+        String processKey = StringUtils.hasText(req.getProcessKey())
+                ? req.getProcessKey().trim()
+                : resolveProcessKey(bizType);
 
         BigDecimal amount = req.getAmount() != null ? req.getAmount() : BigDecimal.ZERO;
         if (("EXPENSE".equals(bizType) || "PURCHASE".equals(bizType)) && amount.compareTo(BigDecimal.ZERO) <= 0) {

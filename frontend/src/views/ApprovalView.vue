@@ -35,10 +35,16 @@
       <template v-if="activeTab === 'processes'">
         <div class="ys-toolbar filter-bar">
           <span class="proc-desc">已部署至 Flowable 7 引擎的企业审批 BPMN 2.0 流程定义与实时运行态实例统计</span>
-          <t-button variant="outline" :loading="loadingProcesses" @click="loadProcesses">
-            <template #icon><RefreshIcon /></template>
-            刷新定义
-          </t-button>
+          <div class="ys-toolbar-group">
+            <t-button variant="outline" :loading="loadingProcesses" @click="loadProcesses">
+              <template #icon><RefreshIcon /></template>
+              刷新定义
+            </t-button>
+            <t-button theme="primary" @click="router.push('/oa/designer')">
+              <template #icon><ForkIcon /></template>
+              打开画板设计器
+            </t-button>
+          </div>
         </div>
 
         <t-skeleton v-if="loadingProcesses && processes.length === 0" animation="flashed" :row-col="[{ height: '42px' }, { height: '42px' }, { height: '42px' }]" />
@@ -193,6 +199,21 @@
             <t-radio-button value="PURCHASE">物资采购</t-radio-button>
             <t-radio-button value="CONTRACT">合同用印</t-radio-button>
           </t-radio-group>
+        </t-form-item>
+
+        <t-form-item label="指定审批流程（默认按业务类型匹配）">
+          <t-select
+            v-model="newForm.processKey"
+            clearable
+            placeholder="默认按业务类型自动匹配内置流程"
+          >
+            <t-option
+              v-for="proc in processes"
+              :key="proc.id"
+              :value="proc.key"
+              :label="`${proc.name} (${proc.key} · v${proc.version})`"
+            />
+          </t-select>
         </t-form-item>
 
         <t-form-item label="审批标题">
@@ -448,13 +469,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin, type PrimaryTableCol, type RowEventContext, type TabValue } from 'tdesign-vue-next'
 import {
   AddIcon,
   CheckCircleIcon,
   CloseCircleIcon,
   DownloadIcon,
+  ForkIcon,
   RefreshIcon,
   RollbackIcon,
   SearchIcon,
@@ -475,6 +497,7 @@ import type {
 import { bizTypeLabel, formatDateTime, formatMoney, orderStatusMeta, riskMeta } from '@/utils/format'
 
 const route = useRoute()
+const router = useRouter()
 const authStore = useAuthStore()
 
 const activeTab = ref<'todo' | 'mine' | 'all' | 'processes'>('todo')
@@ -504,6 +527,7 @@ const newDrawerVisible = ref(false)
 const submittingOrder = ref(false)
 const newForm = reactive({
   bizType: 'EXPENSE',
+  processKey: '',
   title: '',
   amount: 1200,
   city: '上海',
@@ -666,6 +690,7 @@ async function batchApproveSelected() {
 
 function openNewDrawer() {
   newForm.bizType = 'EXPENSE'
+  newForm.processKey = ''
   newForm.title = ''
   newForm.amount = 1200
   newForm.city = '上海'
@@ -674,6 +699,9 @@ function openNewDrawer() {
   newForm.itemSpec = ''
   newForm.reason = ''
   newDrawerVisible.value = true
+  if (processes.value.length === 0) {
+    loadProcesses()
+  }
 }
 
 async function submitOrder() {
@@ -685,6 +713,7 @@ async function submitOrder() {
   try {
     const { data } = await request.post<ApiResult<OaApprovalOrder>>('/oa/approvals', {
       bizType: newForm.bizType,
+      processKey: newForm.processKey || undefined,
       title: newForm.title.trim(),
       amount: newForm.bizType === 'LEAVE' ? 0 : newForm.amount,
       city: newForm.bizType === 'EXPENSE' ? newForm.city.trim() : null,

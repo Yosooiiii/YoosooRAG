@@ -733,15 +733,18 @@ onMounted(async () => {
 <style scoped>
 .org-split {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 300px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+  width: 100%;
+  min-width: 0;
 }
 
 .dept-rail {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
 .rail-head {
@@ -791,7 +794,39 @@ onMounted(async () => {
 .dept-tree-wrap {
   max-height: calc(100vh - 280px);
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: auto;
+}
+
+.dept-tree-wrap :deep(.t-tree__item) {
+  position: relative;
+  padding-right: 8px;
+}
+
+.dept-tree-wrap :deep(.t-tree__label) {
+  flex: 1;
+  min-width: 0;
+  padding-right: 4px;
+}
+
+.dept-tree-wrap :deep(.t-tree__operations) {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: -10px 0 12px rgba(255, 255, 255, 0.94);
+  padding: 2px 4px;
+  border-radius: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ys-transition);
+  z-index: 2;
+}
+
+.dept-tree-wrap :deep(.t-tree__item:hover .t-tree__operations),
+.dept-tree-wrap :deep(.t-tree__item:focus-within .t-tree__operations) {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .tree-node-label {
@@ -803,8 +838,6 @@ onMounted(async () => {
 }
 
 .tree-node-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
 }
@@ -824,13 +857,6 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  opacity: 0;
-  transition: opacity var(--ys-transition);
-}
-
-.dept-tree-wrap :deep(.t-tree__item:hover) .tree-node-ops,
-.dept-tree-wrap :deep(.t-tree__item:focus-within) .tree-node-ops {
-  opacity: 1;
 }
 
 .tree-op-btn {
@@ -857,6 +883,7 @@ onMounted(async () => {
 
 .user-panel {
   min-width: 0;
+  overflow: hidden;
 }
 
 .panel-title-wrap {
@@ -864,6 +891,8 @@ onMounted(async () => {
   align-items: baseline;
   gap: 10px;
   min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
 }
 
 .filter-bar {

@@ -12,6 +12,8 @@ public class SubmitApprovalRequest {
 
     private String bizType = "EXPENSE";
 
+    private String processKey;
+
     @NotBlank(message = "审批标题不能为空")
     private String title;
 

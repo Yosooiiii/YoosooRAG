@@ -45,6 +45,10 @@
             <template #icon><TaskCheckedIcon /></template>
             OA 审批中心
           </t-menu-item>
+          <t-menu-item value="/oa/designer">
+            <template #icon><ForkIcon /></template>
+            流程画板设计器
+          </t-menu-item>
         </t-menu-group>
 
         <t-menu-group title="系统管理">
@@ -141,7 +145,7 @@
         </div>
       </t-header>
 
-      <t-content class="ys-content" :class="{ 'ys-content-flush': route.path === '/chat' || route.path === '/doc-studio' }">
+      <t-content class="ys-content" :class="{ 'ys-content-flush': route.path === '/chat' || route.path === '/doc-studio' || route.path === '/oa/designer' }">
         <router-view />
       </t-content>
     </t-layout>
@@ -323,6 +327,7 @@ import {
   CheckDoubleIcon,
   DashboardIcon,
   FileEditIcon,
+  ForkIcon,
   HardDiskStorageIcon,
   HistoryIcon,
   UserListIcon,
@@ -392,6 +397,7 @@ const allCommands: CommandItem[] = [
   { id: 'nav-chat', group: '页面跳转', label: 'AI 制度问答', desc: 'ACL 权限隔离多轮对话与 Prompt 模板库', keywords: 'wenda chat rag prompt', action: () => router.push('/chat') },
   { id: 'nav-doc', group: '页面跳转', label: 'AI 公文与合规', desc: 'AI 起草通知制度、法务合规审查与一键入库', keywords: 'gongwen hegui doc studio review', action: () => router.push('/doc-studio') },
   { id: 'nav-oa', group: '页面跳转', label: 'OA 审批中心', desc: '待办批量办理、流转时间轴与流程定义', keywords: 'shenpi oa flowable task', action: () => router.push('/approvals') },
+  { id: 'nav-designer', group: '页面跳转', label: '流程画板设计器', desc: '可视化编排 BPMN 2.0 审批流并一键部署至 Flowable', keywords: 'liucheng huaban shejiqi workflow designer bpmn flowable canvas', action: () => router.push('/oa/designer') },
   { id: 'nav-org', group: '系统管理', label: '用户与部门', desc: '企业组织树、部门架构与成员管理', keywords: 'zuzhi yonghu bumen org user dept tree', action: () => router.push('/admin/org') },
   { id: 'nav-roles', group: '系统管理', label: '角色权限', desc: 'RBAC 角色维护、数据范围与菜单授权', keywords: 'juese quanxian role rbac menu permission', action: () => router.push('/admin/roles') },
   { id: 'nav-menus', group: '系统管理', label: '菜单管理', desc: '目录、路由菜单与按钮权限标识树', keywords: 'caidan quanxian menu tree button perms', action: () => router.push('/admin/menus') },

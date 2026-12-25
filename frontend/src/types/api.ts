@@ -201,6 +201,47 @@ export interface ProcessDefinitionVO {
   runningCount?: number
 }
 
+export interface WorkflowNode {
+  id: string
+  type: 'startEvent' | 'aiAudit' | 'userTask' | 'exclusiveGateway' | 'endEvent'
+  label: string
+  x: number
+  y: number
+  candidateGroups?: string
+  assignee?: string
+  delegateExpression?: string
+}
+
+export interface WorkflowEdge {
+  id: string
+  source: string
+  target: string
+  label?: string
+  condition?: string
+}
+
+export interface WorkflowGraph {
+  nodes: WorkflowNode[]
+  edges: WorkflowEdge[]
+}
+
+export interface OaProcessModel {
+  id: number
+  modelKey: string
+  name: string
+  bizType: string
+  description?: string
+  graphJson: string
+  bpmnXml?: string
+  deployed: boolean
+  deploymentId?: string
+  processDefinitionId?: string
+  version?: number
+  createdBy?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
 export interface OaDraftExtractVO {
   bizType: 'EXPENSE' | 'LEAVE' | 'PURCHASE' | 'CONTRACT' | string
   title: string

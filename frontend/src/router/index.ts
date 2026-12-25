@@ -6,6 +6,7 @@ import KnowledgeView from '@/views/KnowledgeView.vue'
 import RagChatView from '@/views/RagChatView.vue'
 import DocStudioView from '@/views/DocStudioView.vue'
 import ApprovalView from '@/views/ApprovalView.vue'
+import WorkflowDesignerView from '@/views/WorkflowDesignerView.vue'
 import OrgAdminView from '@/views/OrgAdminView.vue'
 import RoleAdminView from '@/views/RoleAdminView.vue'
 import MenuAdminView from '@/views/MenuAdminView.vue'
@@ -32,6 +33,7 @@ const router = createRouter({
         { path: 'chat', name: 'RagChat', component: RagChatView, meta: { title: 'AI 制度问答' } },
         { path: 'doc-studio', name: 'DocStudio', component: DocStudioView, meta: { title: 'AI 公文与合规' } },
         { path: 'approvals', name: 'Approvals', component: ApprovalView, meta: { title: 'OA 审批中心' } },
+        { path: 'oa/designer', name: 'WorkflowDesigner', component: WorkflowDesignerView, meta: { title: '流程画板设计器' } },
         { path: 'admin/org', name: 'OrgAdmin', component: OrgAdminView, meta: { title: '用户与部门' } },
         { path: 'admin/roles', name: 'RoleAdmin', component: RoleAdminView, meta: { title: '角色权限' } },
         { path: 'admin/menus', name: 'MenuAdmin', component: MenuAdminView, meta: { title: '菜单管理' } },

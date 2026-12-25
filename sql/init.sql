@@ -329,6 +329,23 @@ CREATE TABLE IF NOT EXISTS oa_approval_order (
     updated_at           TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS oa_process_model (
+    id                    BIGSERIAL PRIMARY KEY,
+    model_key             VARCHAR(64)  NOT NULL UNIQUE,
+    name                  VARCHAR(128) NOT NULL,
+    biz_type              VARCHAR(32)  NOT NULL DEFAULT 'EXPENSE',
+    description           VARCHAR(255),
+    graph_json            TEXT         NOT NULL,
+    bpmn_xml              TEXT,
+    deployed              BOOLEAN      NOT NULL DEFAULT FALSE,
+    deployment_id         VARCHAR(64),
+    process_definition_id VARCHAR(128),
+    version               INT          NOT NULL DEFAULT 1,
+    created_by            VARCHAR(64),
+    created_at            TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at            TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS idx_kb_doc_dept ON kb_document(dept_id);
 CREATE INDEX IF NOT EXISTS idx_kb_chunk_doc ON kb_chunk(doc_id);
 CREATE INDEX IF NOT EXISTS idx_rag_session_user ON rag_session(user_id);
@@ -370,6 +387,7 @@ INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, path, component, perm
     (14, 1, 'AI 公文与合规', 'C', '/doc-studio', 'DocStudioView', 'doc:studio:use', 'file-paste', 4),
     (15, 1, 'OA 审批中心', 'C', '/approvals', 'ApprovalView', 'oa:approval:list', 'task-checked', 5),
     (151, 15, '办理审批任务', 'F', NULL, NULL, 'oa:task:approve', NULL, 1),
+    (16, 1, '流程画板设计器', 'C', '/oa/designer', 'WorkflowDesignerView', 'oa:process:design', 'tree-round-dot', 6),
     (2, 0, '系统管理', 'M', '/system', NULL, NULL, 'setting', 2),
     (21, 2, '用户与部门', 'C', '/admin/org', 'OrgAdminView', 'sys:user:list', 'usergroup', 1),
     (211, 21, '新增/编辑用户', 'F', NULL, NULL, 'sys:user:edit', NULL, 1),

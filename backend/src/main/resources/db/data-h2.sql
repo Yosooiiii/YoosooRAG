@@ -26,6 +26,7 @@ INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, path, component, perm
     (14, 1, 'AI 公文与合规', 'C', '/doc-studio', 'DocStudioView', 'doc:studio:use', 'file-paste', 4),
     (15, 1, 'OA 审批中心', 'C', '/approvals', 'ApprovalView', 'oa:approval:list', 'task-checked', 5),
     (151, 15, '办理审批任务', 'F', NULL, NULL, 'oa:task:approve', NULL, 1),
+    (16, 1, '流程画板设计器', 'C', '/oa/designer', 'WorkflowDesignerView', 'oa:process:design', 'tree-round-dot', 6),
     (2, 0, '系统管理', 'M', '/system', NULL, NULL, 'setting', 2),
     (21, 2, '用户与部门', 'C', '/admin/org', 'OrgAdminView', 'sys:user:list', 'usergroup', 1),
     (211, 21, '新增/编辑用户', 'F', NULL, NULL, 'sys:user:edit', NULL, 1),
