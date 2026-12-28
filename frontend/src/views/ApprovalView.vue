@@ -210,8 +210,15 @@
       </template>
     </section>
 
-    <t-drawer v-model:visible="newDrawerVisible" header="发起 OA 审批单" size="520px" :close-btn="true">
-      <t-form label-align="top" class="drawer-form">
+    <t-dialog
+      v-model:visible="newDrawerVisible"
+      header="发起 OA 审批单"
+      width="640px"
+      placement="center"
+      :close-btn="true"
+    >
+      <div class="oa-modal-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="审批类型">
           <t-radio-group v-model="newForm.bizType" variant="default-filled">
             <t-radio-button value="EXPENSE">差旅报销</t-radio-button>
@@ -338,7 +345,8 @@
             </div>
           </div>
         </t-form-item>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -346,7 +354,7 @@
           <t-button theme="primary" :loading="submittingOrder" @click="submitOrder">提交并触发 AI 预审</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
     <t-drawer
       v-model:visible="detailVisible"
@@ -1396,6 +1404,12 @@ onMounted(async () => {
 .time-cell {
   font-size: 12.5px;
   color: var(--ys-ink-muted);
+}
+
+.oa-modal-scroll {
+  max-height: 68vh;
+  overflow-y: auto;
+  padding: 2px 4px 4px 0;
 }
 
 .drawer-form {
