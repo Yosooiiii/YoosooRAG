@@ -520,6 +520,7 @@ const defaultRoles: Array<{ roleCode: string; roleName: string }> = [
   { roleCode: 'EMPLOYEE', roleName: '普通员工' },
   { roleCode: 'MANAGER', roleName: '部门经理' },
   { roleCode: 'FINANCE', roleName: '财务复核' },
+  { roleCode: 'HR', roleName: '人事专员' },
   { roleCode: 'ADMIN', roleName: '系统管理员' }
 ]
 
@@ -610,6 +611,10 @@ async function loadDeptTree() {
 }
 
 async function loadRoles() {
+  if (!authStore.hasPerm('sys:role:list')) {
+    roles.value = []
+    return
+  }
   try {
     const { data } = await request.get<ApiResult<SysRole[]>>('/admin/roles')
     roles.value = data.data || []

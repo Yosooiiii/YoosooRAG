@@ -18,6 +18,7 @@ const router = createRouter({
         { path: 'doc-studio', name: 'DocStudio', component: () => import('@/views/DocStudioView.vue'), meta: { title: 'AI 公文与合规', perm: 'doc:studio:use' } },
         { path: 'approvals', name: 'Approvals', component: () => import('@/views/ApprovalView.vue'), meta: { title: 'OA 审批中心' } },
         { path: 'oa/designer', name: 'WorkflowDesigner', component: () => import('@/views/WorkflowDesignerView.vue'), meta: { title: '流程画板设计器', perm: 'oa:process:design' } },
+        { path: 'account', name: 'AccountSettings', component: () => import('@/views/AccountSettingsView.vue'), meta: { title: '账号设置' } },
         { path: 'admin/org', name: 'OrgAdmin', component: () => import('@/views/OrgAdminView.vue'), meta: { title: '用户与部门', perm: 'sys:user:list' } },
         { path: 'admin/roles', name: 'RoleAdmin', component: () => import('@/views/RoleAdminView.vue'), meta: { title: '角色权限', perm: 'sys:role:list' } },
         { path: 'admin/menus', name: 'MenuAdmin', component: () => import('@/views/MenuAdminView.vue'), meta: { title: '菜单管理', perm: 'sys:menu:list' } },

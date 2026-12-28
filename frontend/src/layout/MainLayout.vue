@@ -100,6 +100,13 @@
             操作审计日志
           </t-menu-item>
         </t-menu-group>
+
+        <t-menu-group title="个人中心">
+          <t-menu-item value="/account">
+            <template #icon><UserIcon /></template>
+            账号设置
+          </t-menu-item>
+        </t-menu-group>
       </t-menu>
     </t-aside>
 
@@ -133,7 +140,7 @@
           </t-tag>
           <span class="ys-dept-label">{{ authStore.user?.deptName || '总部' }}</span>
 
-          <t-button variant="text" class="ys-user-trigger" @click="openProfileDrawer">
+          <t-button variant="text" class="ys-user-trigger" @click="router.push('/account')">
             <template #icon><UserIcon /></template>
             <span class="ys-user-name">{{ authStore.user?.nickname || authStore.user?.username }}</span>
           </t-button>
@@ -437,7 +444,8 @@ const allCommands: CommandItem[] = [
   { id: 'nav-login-logs', group: '系统监控', label: '登录日志', desc: '登录成败、来源 IP 与趋势', keywords: 'denglu rizhi login log', perm: 'monitor:login:list', action: () => router.push('/monitor/login-logs') },
   { id: 'nav-ai-logs', group: '系统监控', label: 'AI 提问审计', desc: 'AI 提问、Token、ACL 拦截与反馈', keywords: 'ai tiwen shenji token acl audit', perm: 'monitor:ai:list', action: () => router.push('/monitor/ai-logs') },
   { id: 'nav-server', group: '系统监控', label: '服务运行监控', desc: 'JVM、CPU、连接池与缓存实时指标', keywords: 'fuwu yunxing jiankong server jvm cpu hikari cache', perm: 'monitor:server:list', action: () => router.push('/monitor/server') },
-  { id: 'nav-audit', group: '系统监控', label: '操作审计日志', desc: '全链路 TraceId 审计与请求参数溯源', keywords: 'shenji rizhi audit log traceId monitor', perm: 'monitor:audit:list', action: () => router.push('/admin/audit') }
+  { id: 'nav-audit', group: '系统监控', label: '操作审计日志', desc: '全链路 TraceId 审计与请求参数溯源', keywords: 'shenji rizhi audit log traceId monitor', perm: 'monitor:audit:list', action: () => router.push('/admin/audit') },
+  { id: 'nav-account', group: '个人中心', label: '账号设置', desc: '维护个人基本资料与修改登录密码', keywords: 'zhanghao geren mima account profile password settings', action: () => router.push('/account') }
 ]
 
 const filteredCommands = computed(() => {
