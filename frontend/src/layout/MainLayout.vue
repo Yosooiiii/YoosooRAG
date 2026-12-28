@@ -33,7 +33,7 @@
             <template #icon><ChatMessageIcon /></template>
             AI 制度问答
           </t-menu-item>
-          <t-menu-item value="/doc-studio">
+          <t-menu-item v-if="authStore.hasPerm('doc:studio:use')" value="/doc-studio">
             <template #icon><FileEditIcon /></template>
             AI 公文与合规
           </t-menu-item>
@@ -41,61 +41,61 @@
             <template #icon><TaskCheckedIcon /></template>
             OA 审批中心
           </t-menu-item>
-          <t-menu-item value="/oa/designer">
+          <t-menu-item v-if="authStore.hasPerm('oa:process:design')" value="/oa/designer">
             <template #icon><ForkIcon /></template>
             流程画板设计器
           </t-menu-item>
         </t-menu-group>
 
-        <t-menu-group title="系统管理">
-          <t-menu-item value="/admin/org">
+        <t-menu-group v-if="showSystemGroup" title="系统管理">
+          <t-menu-item v-if="authStore.hasPerm('sys:user:list')" value="/admin/org">
             <template #icon><UsergroupIcon /></template>
             用户与部门
           </t-menu-item>
-          <t-menu-item value="/admin/roles">
+          <t-menu-item v-if="authStore.hasPerm('sys:role:list')" value="/admin/roles">
             <template #icon><UserSafetyIcon /></template>
             角色权限
           </t-menu-item>
-          <t-menu-item value="/admin/menus">
+          <t-menu-item v-if="authStore.hasPerm('sys:menu:list')" value="/admin/menus">
             <template #icon><MenuApplicationIcon /></template>
             菜单管理
           </t-menu-item>
-          <t-menu-item value="/admin/dicts">
+          <t-menu-item v-if="authStore.hasPerm('sys:dict:list')" value="/admin/dicts">
             <template #icon><CatalogIcon /></template>
             数据字典
           </t-menu-item>
-          <t-menu-item value="/admin/agents">
+          <t-menu-item v-if="authStore.hasPerm('sys:agent:list')" value="/admin/agents">
             <template #icon><CpuIcon /></template>
             智能体配置
           </t-menu-item>
-          <t-menu-item value="/settings">
+          <t-menu-item v-if="authStore.hasPerm('sys:config:list')" value="/settings">
             <template #icon><AdjustmentIcon /></template>
             参数与 AI 配置
           </t-menu-item>
-          <t-menu-item value="/admin/storage">
+          <t-menu-item v-if="authStore.hasPerm('sys:storage:list')" value="/admin/storage">
             <template #icon><HardDiskStorageIcon /></template>
             存储与文件
           </t-menu-item>
         </t-menu-group>
 
-        <t-menu-group title="系统监控">
-          <t-menu-item value="/monitor/online">
+        <t-menu-group v-if="showMonitorGroup" title="系统监控">
+          <t-menu-item v-if="authStore.hasPerm('monitor:online:list')" value="/monitor/online">
             <template #icon><UserListIcon /></template>
             在线会话
           </t-menu-item>
-          <t-menu-item value="/monitor/login-logs">
+          <t-menu-item v-if="authStore.hasPerm('monitor:login:list')" value="/monitor/login-logs">
             <template #icon><LoginIcon /></template>
             登录日志
           </t-menu-item>
-          <t-menu-item value="/monitor/ai-logs">
+          <t-menu-item v-if="authStore.hasPerm('monitor:ai:list')" value="/monitor/ai-logs">
             <template #icon><ChartLineIcon /></template>
             AI 提问审计
           </t-menu-item>
-          <t-menu-item value="/monitor/server">
+          <t-menu-item v-if="authStore.hasPerm('monitor:server:list')" value="/monitor/server">
             <template #icon><ServerIcon /></template>
             服务运行监控
           </t-menu-item>
-          <t-menu-item value="/admin/audit">
+          <t-menu-item v-if="authStore.hasPerm('monitor:audit:list')" value="/admin/audit">
             <template #icon><HistoryIcon /></template>
             操作审计日志
           </t-menu-item>
@@ -361,6 +361,7 @@ interface CommandItem {
   label: string
   desc: string
   keywords: string
+  perm?: string
   action: () => void
 }
 
@@ -393,34 +394,57 @@ const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: ''
 const activePath = computed(() => route.path)
 const currentTitle = computed(() => String(route.meta.title || '工作台'))
 
+const showSystemGroup = computed(() =>
+  [
+    'sys:user:list',
+    'sys:role:list',
+    'sys:menu:list',
+    'sys:dict:list',
+    'sys:agent:list',
+    'sys:config:list',
+    'sys:storage:list'
+  ].some((p) => authStore.hasPerm(p))
+)
+
+const showMonitorGroup = computed(() =>
+  [
+    'monitor:online:list',
+    'monitor:login:list',
+    'monitor:ai:list',
+    'monitor:server:list',
+    'monitor:audit:list'
+  ].some((p) => authStore.hasPerm(p))
+)
+
 const allCommands: CommandItem[] = [
-  { id: 'act-doc', group: '快捷操作', label: '新建公文 / AI 起草', desc: '进入 AI 公文工作台创建新稿件', keywords: 'xinjian gongwen qicao draft doc studio', action: () => router.push('/doc-studio?new=1') },
+  { id: 'act-doc', group: '快捷操作', label: '新建公文 / AI 起草', desc: '进入 AI 公文工作台创建新稿件', keywords: 'xinjian gongwen qicao draft doc studio', perm: 'doc:studio:use', action: () => router.push('/doc-studio?new=1') },
   { id: 'act-oa', group: '快捷操作', label: '发起 OA 审批', desc: '报销、请假、采购或合同用印审批', keywords: 'faqi shenpi approval expense leave purchase contract', action: () => router.push('/approvals?new=1') },
-  { id: 'act-upload', group: '快捷操作', label: '上传制度文档', desc: '上传 PDF/Word/Markdown 并切片入库', keywords: 'shangchuan zhidu upload knowledge kb', action: () => router.push('/knowledge?upload=1') },
+  { id: 'act-upload', group: '快捷操作', label: '上传制度文档', desc: '上传 PDF/Word/Markdown 并切片入库', keywords: 'shangchuan zhidu upload knowledge kb', perm: 'rag:doc:add', action: () => router.push('/knowledge?upload=1') },
   { id: 'nav-dash', group: '页面跳转', label: '工作台', desc: '全局经营指标与高风险拦截总览', keywords: 'gongzuotai dashboard', action: () => router.push('/dashboard') },
   { id: 'nav-kb', group: '页面跳转', label: '知识库中心', desc: '制度文档管理、在线建稿、Chunk Studio 与调试实验室', keywords: 'zhishiku knowledge rag chunk debug', action: () => router.push('/knowledge') },
   { id: 'nav-chat', group: '页面跳转', label: 'AI 制度问答', desc: 'ACL 权限隔离多轮对话与 Prompt 模板库', keywords: 'wenda chat rag prompt', action: () => router.push('/chat') },
-  { id: 'nav-doc', group: '页面跳转', label: 'AI 公文与合规', desc: 'AI 起草通知制度、法务合规审查与一键入库', keywords: 'gongwen hegui doc studio review', action: () => router.push('/doc-studio') },
+  { id: 'nav-doc', group: '页面跳转', label: 'AI 公文与合规', desc: 'AI 起草通知制度、法务合规审查与一键入库', keywords: 'gongwen hegui doc studio review', perm: 'doc:studio:use', action: () => router.push('/doc-studio') },
   { id: 'nav-oa', group: '页面跳转', label: 'OA 审批中心', desc: '待办批量办理、流转时间轴与流程定义', keywords: 'shenpi oa flowable task', action: () => router.push('/approvals') },
-  { id: 'nav-designer', group: '页面跳转', label: '流程画板设计器', desc: '可视化编排 BPMN 2.0 审批流并一键部署至 Flowable', keywords: 'liucheng huaban shejiqi workflow designer bpmn flowable canvas', action: () => router.push('/oa/designer') },
-  { id: 'nav-org', group: '系统管理', label: '用户与部门', desc: '企业组织树、部门架构与成员管理', keywords: 'zuzhi yonghu bumen org user dept tree', action: () => router.push('/admin/org') },
-  { id: 'nav-roles', group: '系统管理', label: '角色权限', desc: 'RBAC 角色维护、数据范围与菜单授权', keywords: 'juese quanxian role rbac menu permission', action: () => router.push('/admin/roles') },
-  { id: 'nav-menus', group: '系统管理', label: '菜单管理', desc: '目录、路由菜单与按钮权限标识树', keywords: 'caidan quanxian menu tree button perms', action: () => router.push('/admin/menus') },
-  { id: 'nav-dicts', group: '系统管理', label: '数据字典', desc: '全局业务字典类型与标签样式维护', keywords: 'zidian shuju dict type data tag', action: () => router.push('/admin/dicts') },
-  { id: 'nav-agents', group: '系统管理', label: '智能体配置', desc: '自定义企业 AI 智能体、模型参数、RAG 溯源与开场白', keywords: 'zhinengti agent ai copilot prompt rag model', action: () => router.push('/admin/agents') },
-  { id: 'nav-set', group: '系统管理', label: '参数与 AI 配置', desc: '安全、存储、RAG 参数、模型提示词与合规阈值', keywords: 'peizhi settings config security rag ai policy', action: () => router.push('/settings') },
-  { id: 'nav-storage', group: '系统管理', label: '存储与文件', desc: '本地/MinIO/OSS/COS 存储引擎与文件台账', keywords: 'cunchu wenjian storage minio oss cos file upload', action: () => router.push('/admin/storage') },
-  { id: 'nav-online', group: '系统监控', label: '在线会话', desc: '在线用户与强制下线', keywords: 'zaixian huihua online session kick', action: () => router.push('/monitor/online') },
-  { id: 'nav-login-logs', group: '系统监控', label: '登录日志', desc: '登录成败、来源 IP 与趋势', keywords: 'denglu rizhi login log', action: () => router.push('/monitor/login-logs') },
-  { id: 'nav-ai-logs', group: '系统监控', label: 'AI 提问审计', desc: 'AI 提问、Token、ACL 拦截与反馈', keywords: 'ai tiwen shenji token acl audit', action: () => router.push('/monitor/ai-logs') },
-  { id: 'nav-server', group: '系统监控', label: '服务运行监控', desc: 'JVM、CPU、连接池与缓存实时指标', keywords: 'fuwu yunxing jiankong server jvm cpu hikari cache', action: () => router.push('/monitor/server') },
-  { id: 'nav-audit', group: '系统监控', label: '操作审计日志', desc: '全链路 TraceId 审计与请求参数溯源', keywords: 'shenji rizhi audit log traceId monitor', action: () => router.push('/admin/audit') }
+  { id: 'nav-designer', group: '页面跳转', label: '流程画板设计器', desc: '可视化编排 BPMN 2.0 审批流并一键部署至 Flowable', keywords: 'liucheng huaban shejiqi workflow designer bpmn flowable canvas', perm: 'oa:process:design', action: () => router.push('/oa/designer') },
+  { id: 'nav-org', group: '系统管理', label: '用户与部门', desc: '企业组织树、部门架构与成员管理', keywords: 'zuzhi yonghu bumen org user dept tree', perm: 'sys:user:list', action: () => router.push('/admin/org') },
+  { id: 'nav-roles', group: '系统管理', label: '角色权限', desc: 'RBAC 角色维护、数据范围与菜单授权', keywords: 'juese quanxian role rbac menu permission', perm: 'sys:role:list', action: () => router.push('/admin/roles') },
+  { id: 'nav-menus', group: '系统管理', label: '菜单管理', desc: '目录、路由菜单与按钮权限标识树', keywords: 'caidan quanxian menu tree button perms', perm: 'sys:menu:list', action: () => router.push('/admin/menus') },
+  { id: 'nav-dicts', group: '系统管理', label: '数据字典', desc: '全局业务字典类型与标签样式维护', keywords: 'zidian shuju dict type data tag', perm: 'sys:dict:list', action: () => router.push('/admin/dicts') },
+  { id: 'nav-agents', group: '系统管理', label: '智能体配置', desc: '自定义企业 AI 智能体、模型参数、RAG 溯源与开场白', keywords: 'zhinengti agent ai copilot prompt rag model', perm: 'sys:agent:list', action: () => router.push('/admin/agents') },
+  { id: 'nav-set', group: '系统管理', label: '参数与 AI 配置', desc: '安全、存储、RAG 参数、模型提示词与合规阈值', keywords: 'peizhi settings config security rag ai policy', perm: 'sys:config:list', action: () => router.push('/settings') },
+  { id: 'nav-storage', group: '系统管理', label: '存储与文件', desc: '本地/MinIO/OSS/COS 存储引擎与文件台账', keywords: 'cunchu wenjian storage minio oss cos file upload', perm: 'sys:storage:list', action: () => router.push('/admin/storage') },
+  { id: 'nav-online', group: '系统监控', label: '在线会话', desc: '在线用户与强制下线', keywords: 'zaixian huihua online session kick', perm: 'monitor:online:list', action: () => router.push('/monitor/online') },
+  { id: 'nav-login-logs', group: '系统监控', label: '登录日志', desc: '登录成败、来源 IP 与趋势', keywords: 'denglu rizhi login log', perm: 'monitor:login:list', action: () => router.push('/monitor/login-logs') },
+  { id: 'nav-ai-logs', group: '系统监控', label: 'AI 提问审计', desc: 'AI 提问、Token、ACL 拦截与反馈', keywords: 'ai tiwen shenji token acl audit', perm: 'monitor:ai:list', action: () => router.push('/monitor/ai-logs') },
+  { id: 'nav-server', group: '系统监控', label: '服务运行监控', desc: 'JVM、CPU、连接池与缓存实时指标', keywords: 'fuwu yunxing jiankong server jvm cpu hikari cache', perm: 'monitor:server:list', action: () => router.push('/monitor/server') },
+  { id: 'nav-audit', group: '系统监控', label: '操作审计日志', desc: '全链路 TraceId 审计与请求参数溯源', keywords: 'shenji rizhi audit log traceId monitor', perm: 'monitor:audit:list', action: () => router.push('/admin/audit') }
 ]
 
 const filteredCommands = computed(() => {
+  const allowed = allCommands.filter((c) => !c.perm || authStore.hasPerm(c.perm))
   const q = cmdQuery.value.trim().toLowerCase()
-  if (!q) return allCommands
-  return allCommands.filter(
+  if (!q) return allowed
+  return allowed.filter(
     (c) =>
       c.label.toLowerCase().includes(q) ||
       c.desc.toLowerCase().includes(q) ||

@@ -426,7 +426,8 @@ INSERT INTO sys_role (id, role_name, role_code, data_scope, sort_order, enabled,
     (1, '超级管理员', 'ADMIN', 'ALL', 1, TRUE, TRUE, '拥有全系统功能权限与全部门数据范围'),
     (2, '部门经理', 'MANAGER', 'DEPT_AND_CHILD', 2, TRUE, TRUE, '负责本部门及子部门审批与知识管理'),
     (3, '财务复核', 'FINANCE', 'DEPT', 3, TRUE, TRUE, '负责大额/高风险报销、采购与合同财务复核'),
-    (4, '普通员工', 'EMPLOYEE', 'SELF', 4, TRUE, TRUE, '发起审批、使用 AI 制度问答与公文起草')
+    (4, '普通员工', 'EMPLOYEE', 'SELF', 4, TRUE, TRUE, '发起审批与使用 AI 制度问答'),
+    (5, '人事专员', 'HR', 'DEPT', 5, TRUE, TRUE, '负责人事考勤制度、AI 公文起草与合规审查')
 ON CONFLICT (role_code) DO NOTHING;
 
 INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, path, component, perms, icon, sort_order) VALUES
@@ -472,16 +473,18 @@ SELECT 1, id FROM sys_menu
 ON CONFLICT DO NOTHING;
 
 INSERT INTO sys_role_menu (role_id, menu_id) VALUES
-    (2,1),(2,11),(2,12),(2,121),(2,13),(2,14),(2,15),(2,151),(2,2),(2,21),(2,25),(2,3),(2,31),(2,34),
+    (2,1),(2,11),(2,12),(2,121),(2,13),(2,15),(2,151),(2,2),(2,21),(2,25),(2,3),(2,31),(2,34),
     (3,1),(3,11),(3,12),(3,121),(3,13),(3,14),(3,15),(3,151),(3,2),(3,25),(3,3),(3,31),
-    (4,1),(4,11),(4,12),(4,13),(4,14),(4,15),(4,2),(4,25)
+    (4,1),(4,11),(4,12),(4,13),(4,15),(4,2),(4,25),
+    (5,1),(5,11),(5,12),(5,121),(5,13),(5,14),(5,15),(5,2),(5,25)
 ON CONFLICT DO NOTHING;
 
 INSERT INTO sys_user (id, username, password_hash, nickname, email, phone, dept_id, role_code) VALUES
     (1, 'admin',    '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '系统管理员', 'admin@yosoo.cn', '13800000001', 2, 'ADMIN'),
     (2, 'manager',  '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '张经理', 'manager@yosoo.cn', '13800000002', 3, 'MANAGER'),
     (3, 'finance',  '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '李会计', 'finance@yosoo.cn', '13800000003', 6, 'FINANCE'),
-    (4, 'employee', '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '王工', 'wang@yosoo.cn', '13800000004', 4, 'EMPLOYEE')
+    (4, 'employee', '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '王工', 'wang@yosoo.cn', '13800000004', 4, 'EMPLOYEE'),
+    (5, 'hr',       '$2a$10$iy48Of6VSB20J9RtjQM2keca0gg1I.fuvI/2eA8SYRG8h8s8493V.', '刘人事', 'hr@yosoo.cn', '13800000005', 2, 'HR')
 ON CONFLICT (username) DO NOTHING;
 
 INSERT INTO sys_dict_type (id, dict_name, dict_type, enabled, remark) VALUES

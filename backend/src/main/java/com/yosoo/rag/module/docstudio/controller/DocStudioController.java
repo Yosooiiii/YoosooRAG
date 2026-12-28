@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.Map;
 @Tag(name = "8. AI 公文写作与合规审查工作台")
 @RestController
 @RequestMapping("/api/doc-studio")
+@PreAuthorize("@ss.hasPerm('doc:studio:use')")
 @RequiredArgsConstructor
 public class DocStudioController {
 

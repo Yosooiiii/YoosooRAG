@@ -37,6 +37,7 @@ export function roleLabel(role?: string): string {
     ADMIN: '系统管理员',
     MANAGER: '部门经理',
     FINANCE: '财务复核',
+    HR: '人事专员',
     EMPLOYEE: '普通员工'
   }
   return role ? map[role] || role : '-'
