@@ -166,13 +166,15 @@
       </section>
     </div>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="typeDrawerVisible"
       :header="editingTypeId ? '编辑字典类型' : '新增字典类型'"
-      size="440px"
+      width="520px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="字典名称">
           <t-input v-model="typeForm.dictName" placeholder="如 审批业务类型" />
         </t-form-item>
@@ -189,7 +191,8 @@
         <t-form-item label="备注">
           <t-textarea v-model="typeForm.remark" :autosize="{ minRows: 2, maxRows: 4 }" placeholder="用途说明" />
         </t-form-item>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -197,15 +200,17 @@
           <t-button theme="primary" :loading="savingType" @click="saveType">保存</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="dataDrawerVisible"
       :header="editingDataId ? '编辑字典项' : '新增字典项'"
-      size="440px"
+      width="540px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="所属字典类型">
           <t-input :model-value="dataForm.dictType" disabled />
         </t-form-item>
@@ -242,7 +247,8 @@
         <t-form-item label="备注">
           <t-textarea v-model="dataForm.remark" :autosize="{ minRows: 2, maxRows: 4 }" placeholder="补充说明" />
         </t-form-item>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -250,7 +256,7 @@
           <t-button theme="primary" :loading="savingData" @click="saveData">保存</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
   </div>
 </template>
 

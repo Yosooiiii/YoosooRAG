@@ -99,13 +99,15 @@
       </div>
     </section>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="roleDrawerVisible"
       :header="editingRoleId ? '编辑角色' : '新增角色'"
-      size="460px"
+      width="540px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="角色名称">
           <t-input v-model="roleForm.roleName" placeholder="如 审计专员" />
         </t-form-item>
@@ -135,7 +137,8 @@
         <t-form-item label="备注说明">
           <t-textarea v-model="roleForm.remark" :autosize="{ minRows: 2, maxRows: 4 }" placeholder="描述角色职责边界" />
         </t-form-item>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -143,15 +146,16 @@
           <t-button theme="primary" :loading="savingRole" @click="saveRole">保存</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="permDrawerVisible"
       :header="authRole ? `分配权限 · ${authRole.roleName}` : '分配权限'"
-      size="500px"
+      width="580px"
+      placement="center"
       :close-btn="true"
     >
-      <div class="perm-drawer-body">
+      <div class="ys-dialog-scroll perm-drawer-body">
         <div class="perm-section">
           <label class="perm-label">数据权限范围</label>
           <t-select v-model="authDataScope" style="width: 100%">
@@ -218,7 +222,7 @@
           <t-button theme="primary" :loading="savingPerms" @click="saveRoleMenus">保存授权</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
   </div>
 </template>
 

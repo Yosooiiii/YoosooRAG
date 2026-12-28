@@ -278,13 +278,15 @@
       </template>
     </section>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="storageDrawerVisible"
       :header="editingStorageId ? '编辑存储引擎配置' : '新增存储引擎配置'"
-      size="480px"
+      width="560px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <div class="form-row-2">
           <t-form-item label="配置名称">
             <t-input v-model="storageForm.name" placeholder="如 生产环境 MinIO" />
@@ -340,7 +342,8 @@
         <t-form-item label="备注说明">
           <t-textarea v-model="storageForm.remark" :autosize="{ minRows: 2, maxRows: 4 }" placeholder="用途及机房位置说明" />
         </t-form-item>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -348,15 +351,17 @@
           <t-button theme="primary" :loading="savingStorage" @click="saveStorage">保存</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="uploadDrawerVisible"
       header="上传测试文件"
-      size="440px"
+      width="520px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="归属业务模块">
           <t-select v-model="uploadBizModule">
             <t-option value="SYSTEM" label="系统测试 (SYSTEM)" />
@@ -381,7 +386,8 @@
             </div>
           </div>
         </t-form-item>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -391,7 +397,7 @@
           </t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
   </div>
 </template>
 

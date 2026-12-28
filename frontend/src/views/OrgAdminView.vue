@@ -270,13 +270,15 @@
       </section>
     </div>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="userDrawerVisible"
       :header="editingUserId ? '编辑成员账号' : '新增成员账号'"
-      size="480px"
+      width="560px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="登录用户名">
           <t-input v-model="userForm.username" :disabled="Boolean(editingUserId)" placeholder="英文字母或数字，如 li_ming" />
         </t-form-item>
@@ -319,7 +321,8 @@
         <t-form-item label="账号状态">
           <t-switch v-model="userForm.enabled" />
         </t-form-item>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -327,15 +330,17 @@
           <t-button theme="primary" :loading="savingUser" @click="saveUser">保存</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="deptDrawerVisible"
       :header="editingDeptId ? '编辑部门信息' : '新增组织部门'"
-      size="440px"
+      width="520px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="上级部门">
           <t-tree-select
             v-model="deptForm.parentId"
@@ -359,7 +364,8 @@
             <t-input-number v-model="deptForm.sortOrder" theme="normal" :min="0" :max="999" style="width: 100%" />
           </t-form-item>
         </div>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -367,15 +373,16 @@
           <t-button theme="primary" :loading="savingDept" @click="saveDept">保存</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="importDrawerVisible"
       header="批量导入企业成员"
-      size="480px"
+      width="560px"
+      placement="center"
       :close-btn="true"
     >
-      <div class="import-wrap">
+      <div class="ys-dialog-scroll import-wrap">
         <div class="import-step">
           <span class="import-step-title">1. 下载标准 CSV 导入模板</span>
           <p class="import-step-desc">按模板列格式填写用户名、姓名、部门编码、角色编码、邮箱与手机号。</p>
@@ -424,7 +431,7 @@
           </t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
   </div>
 </template>
 

@@ -383,14 +383,15 @@
       </aside>
     </div>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="aiDrawerVisible"
       header="AI 自然语言自动画流程"
-      size="500px"
+      width="580px"
+      placement="center"
       :close-btn="true"
       :footer="false"
     >
-      <div class="wf-ai-drawer">
+      <div class="ys-dialog-scroll wf-ai-drawer">
         <p class="wf-ai-intro">
           直接用大白话描述你的审批流转规则（如审批角色、金额或天数条件、是否需要 AI 合规预审），DeepSeek 将自动生成可执行节点与条件连线并渲染到画板。
         </p>
@@ -442,7 +443,7 @@
           style="margin-top: 14px"
         />
       </div>
-    </t-drawer>
+    </t-dialog>
 
     <t-drawer
       v-model:visible="xmlDrawerVisible"

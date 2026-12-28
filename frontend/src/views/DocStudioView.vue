@@ -135,13 +135,15 @@
       </div>
     </section>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="genDrawerVisible"
       header="AI 智能起草公文"
-      size="480px"
+      width="580px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="文档类型">
           <t-select v-model="genForm.docType">
             <t-option value="NOTICE" label="通知公告 (NOTICE)" />
@@ -167,7 +169,8 @@
           theme="info"
           message="系统将自动检索您有权限访问的企业现行制度条款作为依据，再由 DeepSeek 大模型生成规范 Markdown 公文并保存为草稿。"
         />
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -175,7 +178,7 @@
           <t-button theme="primary" :loading="generating" @click="submitGenerate">开始 AI 起草</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
     <t-drawer
       v-model:visible="reviewDrawerVisible"
@@ -205,13 +208,15 @@
       </div>
     </t-drawer>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="publishDrawerVisible"
       header="发布至企业知识库"
-      size="440px"
+      width="520px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="发布文档标题">
           <t-input :model-value="editor.title" disabled />
         </t-form-item>
@@ -243,7 +248,8 @@
           theme="info"
           message="发布后将自动生成知识库文档并完成切片索引，所有授权员工可在「AI 制度问答」中立即检索引用。"
         />
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -251,7 +257,7 @@
           <t-button theme="primary" :loading="publishing" @click="submitPublishKb">确认发布并索引</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
   </div>
 </template>
 

@@ -131,13 +131,15 @@
       </div>
     </section>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="drawerVisible"
       :header="editingId ? '编辑智能体' : '新建智能体'"
-      size="600px"
+      width="680px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <div class="section-title">基础信息</div>
         <div class="form-row-2">
           <t-form-item label="智能体名称">
@@ -298,7 +300,8 @@
             placeholder="每行输入一条推荐提问，系统将自动保存为 JSON 数组"
           />
         </t-form-item>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -306,7 +309,7 @@
           <t-button theme="primary" :loading="saving" @click="saveAgent">保存配置</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
   </div>
 </template>
 

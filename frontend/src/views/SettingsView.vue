@@ -228,13 +228,15 @@
       </template>
     </section>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="createDrawerVisible"
       header="新增系统参数"
-      size="440px"
+      width="520px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="参数分组">
           <t-select v-model="newConfigForm.configGroup">
             <t-option value="CUSTOM" label="自定义扩展 (CUSTOM)" />
@@ -254,7 +256,8 @@
         <t-form-item label="参数说明">
           <t-input v-model="newConfigForm.description" placeholder="简述该参数的业务含义" />
         </t-form-item>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -262,15 +265,17 @@
           <t-button theme="primary" :loading="creatingConfig" @click="createConfig">创建参数</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="providerDrawerVisible"
       :header="editingProviderId ? '编辑模型供应商' : '新增模型供应商'"
-      size="540px"
+      width="620px"
+      placement="center"
       :close-btn="true"
     >
-      <div class="preset-bar">
+      <div class="ys-dialog-scroll">
+        <div class="preset-bar">
         <span class="preset-label">快捷预设</span>
         <div class="preset-btns">
           <t-button
@@ -344,6 +349,7 @@
           </t-form-item>
         </div>
       </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -353,7 +359,7 @@
           </t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
   </div>
 </template>
 

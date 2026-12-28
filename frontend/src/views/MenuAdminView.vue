@@ -129,13 +129,15 @@
       </div>
     </section>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="drawerVisible"
       :header="editingId ? '编辑菜单 / 权限项' : '新增菜单 / 权限项'"
-      size="480px"
+      width="560px"
+      placement="center"
       :close-btn="true"
     >
-      <t-form label-align="top" class="drawer-form">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="上级菜单">
           <t-tree-select
             v-model="form.parentId"
@@ -188,7 +190,8 @@
             <t-switch v-model="form.enabled" />
           </t-form-item>
         </div>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -196,7 +199,7 @@
           <t-button theme="primary" :loading="saving" @click="saveMenu">保存</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
   </div>
 </template>
 

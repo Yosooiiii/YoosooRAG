@@ -326,3 +326,9 @@ body,
 .t-drawer__body {
   background: var(--ys-bg-surface);
 }
+
+.ys-dialog-scroll {
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 2px 4px 4px 0;
+}

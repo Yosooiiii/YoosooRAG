@@ -260,14 +260,16 @@
       </div>
     </t-dialog>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="profileDrawerVisible"
       header="个人资料与安全"
-      size="440px"
+      width="520px"
+      placement="center"
       :close-btn="true"
       :footer="false"
     >
-      <t-tabs v-model="profileTab">
+      <div class="ys-dialog-scroll">
+        <t-tabs v-model="profileTab">
         <t-tab-panel value="profile" label="基本资料">
           <t-form class="ys-drawer-form" label-align="top" @submit="saveProfile">
             <t-form-item label="登录账号">
@@ -310,8 +312,9 @@
             </t-form-item>
           </t-form>
         </t-tab-panel>
-      </t-tabs>
-    </t-drawer>
+        </t-tabs>
+      </div>
+    </t-dialog>
   </t-layout>
 </template>
 

@@ -247,8 +247,9 @@
       </div>
     </section>
 
-    <t-drawer v-model:visible="uploadVisible" header="上传制度文档并索引" size="480px" :close-btn="true">
-      <t-form label-align="top" class="drawer-form">
+    <t-dialog v-model:visible="uploadVisible" header="上传制度文档并索引" width="560px" placement="center" :close-btn="true">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="选择文档文件（PDF / DOCX / MD / TXT）">
           <div
             class="dropzone"
@@ -312,7 +313,8 @@
             <t-input-number v-model="uploadForm.chunkOverlap" theme="normal" :min="0" :max="500" :step="20" style="width: 100%" />
           </t-form-item>
         </div>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -320,10 +322,11 @@
           <t-button theme="primary" :loading="uploading" @click="submitUpload">开始解析与入库</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
-    <t-drawer v-model:visible="createTextVisible" header="在线新建 Markdown 制度文档" size="560px" :close-btn="true">
-      <t-form label-align="top" class="drawer-form">
+    <t-dialog v-model:visible="createTextVisible" header="在线新建 Markdown 制度文档" width="660px" placement="center" :close-btn="true">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="文档标题">
           <t-input v-model="textForm.title" placeholder="例如：2026 年研发部服务器采购与安全规范" />
         </t-form-item>
@@ -367,7 +370,8 @@
             placeholder="# 制度标题&#10;&#10;可直接编写或粘贴 Markdown 规章条款，提交后将自动完成切分并进入混合检索引擎..."
           />
         </t-form-item>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -375,10 +379,10 @@
           <t-button theme="primary" :loading="creatingText" @click="submitCreateText">立即入库并索引</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
-    <t-drawer v-model:visible="debugVisible" header="RAG 检索与 ACL 权限调试实验室" size="640px" :close-btn="true" :footer="false">
-      <div class="debug-wrap">
+    <t-dialog v-model:visible="debugVisible" header="RAG 检索与 ACL 权限调试实验室" width="720px" placement="center" :close-btn="true" :footer="false">
+      <div class="ys-dialog-scroll debug-wrap">
         <t-form label-align="top" class="drawer-form">
           <t-form-item label="测试检索问句 / 关键词">
             <t-input
@@ -467,10 +471,11 @@
           </div>
         </template>
       </div>
-    </t-drawer>
+    </t-dialog>
 
-    <t-drawer v-model:visible="editVisible" header="编辑文档元数据" size="460px" :close-btn="true">
-      <t-form label-align="top" class="drawer-form">
+    <t-dialog v-model:visible="editVisible" header="编辑文档元数据" width="540px" placement="center" :close-btn="true">
+      <div class="ys-dialog-scroll">
+        <t-form label-align="top" class="drawer-form">
         <t-form-item label="文档标题">
           <t-input v-model="editForm.title" placeholder="请输入文档标题" />
         </t-form-item>
@@ -508,7 +513,8 @@
             <t-date-picker v-model="editForm.expiryDate" clearable value-type="YYYY-MM-DD" style="width: 100%" />
           </t-form-item>
         </div>
-      </t-form>
+        </t-form>
+      </div>
 
       <template #footer>
         <div class="drawer-footer">
@@ -516,7 +522,7 @@
           <t-button theme="primary" :loading="savingEdit" @click="submitEdit">保存变更</t-button>
         </div>
       </template>
-    </t-drawer>
+    </t-dialog>
 
     <t-drawer v-model:visible="healthVisible" header="知识库健康度巡检" size="560px" :close-btn="true" :footer="false">
       <div class="health-wrap">

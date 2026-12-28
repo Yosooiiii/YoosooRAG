@@ -382,14 +382,15 @@
       </div>
     </t-drawer>
 
-    <t-drawer
+    <t-dialog
       v-model:visible="promptDrawerVisible"
       header="企业 Prompt 模板库"
-      size="480px"
+      width="580px"
+      placement="center"
       :close-btn="true"
       :footer="false"
     >
-      <div class="prompt-lib">
+      <div class="ys-dialog-scroll prompt-lib">
         <div class="prompt-lib-head">
           <span class="prompt-lib-desc">点击任意模板即可一键填充到输入框，支持自定义常用合规问询模板。</span>
           <t-button size="small" theme="primary" variant="outline" @click="showPromptForm = !showPromptForm">
@@ -448,7 +449,7 @@
           <p class="ys-empty-desc">点击右上角「新增模板」创建常用企业制度查询指令。</p>
         </div>
       </div>
-    </t-drawer>
+    </t-dialog>
 
     <t-drawer
       v-model:visible="citationDrawerVisible"
