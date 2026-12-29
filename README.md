@@ -119,7 +119,7 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ---
 
-## 五、深度技术文档目录（Docs-First · 完整 11 篇）
+## 五、深度技术文档目录（Docs-First · 完整 12 篇）
 
 本项目坚持源码精简自解释、核心原理沉淀在文档中，推荐按顺序阅读：
 
@@ -134,3 +134,4 @@ docker compose -f docker-compose.prod.yml up -d --build
 9. [09 - 可配置智能体架构与企业落地 100 问工程方案](docs/09-enterprise-hardening-and-agents.md)
 10. [10 - 企业级 OA 深度加固、动态多模型路由与 Docker 部署排坑指南](docs/10-oa-enterprise-and-deployment-notes.md)
 11. [11 - 企业级实际落地 100 问深度诊断清单（原稿）](docs/11-enterprise-100-questions.md)
+12. [12 - 系统整体设计思想、上下文工程与全量 Bug 排查复盘台账](docs/12-design-philosophy-and-bugfix-log.md)
