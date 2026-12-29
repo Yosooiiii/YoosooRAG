@@ -124,11 +124,12 @@ public class DocumentOcrService {
     }
 
     private String runTesseract(Path imagePath) throws IOException, InterruptedException {
+        String lang = Files.exists(Path.of("/usr/share/tessdata/eng.traineddata")) ? "chi_sim+eng" : "chi_sim";
         ProcessBuilder pb = new ProcessBuilder(
                 "tesseract",
                 imagePath.toAbsolutePath().toString(),
                 "stdout",
-                "-l", "chi_sim+eng",
+                "-l", lang,
                 "--psm", "6"
         );
         pb.redirectErrorStream(false);
