@@ -129,6 +129,12 @@
         </div>
 
         <div class="chat-head-right">
+          <t-tooltip content="开启后：命中制度先严谨引用原文，同时由 AI 补充实操建议与优化；关闭则仅严格依据知识库原文拒答">
+            <label class="enhance-toggle">
+              <t-switch v-model="aiEnhanceMode" size="small" />
+              <span>{{ aiEnhanceMode ? 'AI 增强' : '严格制度' }}</span>
+            </label>
+          </t-tooltip>
           <t-button size="small" variant="outline" @click="openPromptDrawer">
             <template #icon><CatalogIcon /></template>
             Prompt 模板库
@@ -531,6 +537,7 @@ const authStore = useAuthStore()
 
 const agents = ref<AiAgent[]>([])
 const activeAgentId = ref<number | undefined>(undefined)
+const aiEnhanceMode = ref(true)
 const llmProviders = ref<LlmProvider[]>([])
 const selectedModelKey = ref<string | undefined>(undefined)
 const categories = ref<KbCategory[]>([])
@@ -911,7 +918,8 @@ async function sendStream() {
         categoryId: selectedCategoryId.value || null,
         agentId: activeAgentId.value ?? null,
         providerId: selectedModelMeta.value?.providerId ?? null,
-        modelName: selectedModelMeta.value?.modelName ?? null
+        modelName: selectedModelMeta.value?.modelName ?? null,
+        aiEnhance: aiEnhanceMode.value
       }),
       signal: abortController.signal
     })
@@ -1650,6 +1658,20 @@ onBeforeUnmount(stopStream)
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.enhance-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ys-ink-secondary);
+  cursor: pointer;
+  user-select: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--ys-bg-subtle);
+  border: 1px solid var(--ys-border);
 }
 
 @media (max-width: 1120px) {

@@ -250,7 +250,7 @@
     <t-dialog v-model:visible="uploadVisible" header="上传制度文档并索引" width="560px" placement="center" :close-btn="true">
       <div class="ys-dialog-scroll">
         <t-form label-align="top" class="drawer-form">
-        <t-form-item label="选择文档文件（PDF / DOCX / MD / TXT）">
+        <t-form-item label="选择文档文件（PDF / 扫描件 PDF / 图片 / DOCX / MD / TXT）">
           <div
             class="dropzone"
             :class="{ dragging: isDragging }"
@@ -262,7 +262,7 @@
             <input
               ref="fileInputRef"
               type="file"
-              accept=".pdf,.doc,.docx,.md,.txt"
+              accept=".pdf,.doc,.docx,.md,.txt,.png,.jpg,.jpeg,.webp,.bmp"
               class="hidden-file"
               @change="onFileSelected"
             />
@@ -273,7 +273,7 @@
             </div>
             <div v-else class="drop-hint">
               <strong>点击或拖拽文件到此处</strong>
-              <span>系统将自动提取正文并按下方切片参数生成检索索引</span>
+              <span>自动提取文字；扫描件 PDF 与图片自动触发本地中文 OCR + DeepSeek 校对排版</span>
             </div>
           </div>
         </t-form-item>

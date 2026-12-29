@@ -133,6 +133,61 @@
           </div>
         </div>
       </div>
+
+      <div class="revise-bar">
+        <div class="revise-top-row">
+          <div class="revise-chips">
+            <span class="revise-label">AI 按需修改</span>
+            <button
+              v-for="chip in revisePresets"
+              :key="chip"
+              type="button"
+              class="revise-chip"
+              :disabled="revising || !editor.content.trim()"
+              @click="applyRevisePreset(chip)"
+            >
+              {{ chip }}
+            </button>
+          </div>
+          <div class="revise-meta-ops">
+            <span v-if="revisionHistory.length > 0" class="revise-ctx-tag tabular-nums">
+              已携带最近 {{ Math.min(revisionHistory.length, 6) }} 轮修订上下文
+            </span>
+            <t-button
+              v-if="contentUndoStack.length > 0"
+              size="small"
+              variant="text"
+              theme="warning"
+              @click="undoRevision"
+            >
+              <template #icon><RollbackIcon size="13px" /></template>
+              撤销上一版 ({{ contentUndoStack.length }})
+            </t-button>
+          </div>
+        </div>
+
+        <div v-if="lastReviseSummary" class="revise-summary">
+          <strong>最近修订：</strong>{{ lastReviseSummary }}
+        </div>
+
+        <div class="revise-input-row">
+          <t-input
+            v-model="reviseInstruction"
+            placeholder="输入修改要求（如：语气更正式严谨、第三条补充值班补贴标准、精简为 300 字以内）..."
+            :disabled="revising"
+            @enter="submitRevise"
+          />
+          <t-button
+            theme="primary"
+            :loading="revising"
+            :disabled="!reviseInstruction.trim() || !editor.content.trim()"
+            @click="submitRevise"
+          >
+            <template #icon><Edit1Icon /></template>
+            AI 修改正文
+          </t-button>
+        </div>
+      </div>
     </section>
 
     <t-dialog
@@ -271,6 +326,7 @@ import {
   DeleteIcon,
   Edit1Icon,
   FileEditIcon,
+  RollbackIcon,
   SaveIcon,
   SecuredIcon,
   TaskCheckedIcon,
@@ -299,7 +355,19 @@ const editor = reactive({
 const saving = ref(false)
 const generating = ref(false)
 const reviewing = ref(false)
+const revising = ref(false)
 const publishing = ref(false)
+
+const reviseInstruction = ref('')
+const lastReviseSummary = ref('')
+const revisionHistory = ref<Array<{ instruction: string; summary: string }>>([])
+const contentUndoStack = ref<string[]>([])
+const revisePresets = [
+  '语气更正式严谨',
+  '精简 30% 字数并突出重点',
+  '补充执行要求与违规问责条款',
+  '优化条款编号与正式落款格式'
+]
 
 const genDrawerVisible = ref(false)
 const genForm = reactive({
@@ -354,6 +422,68 @@ function selectDraft(item: AiDocDraft) {
   editor.content = item.content || ''
   lastReviewReport.value = item.complianceReport || ''
   reviewCitations.value = []
+  revisionHistory.value = []
+  contentUndoStack.value = []
+  lastReviseSummary.value = ''
+  reviseInstruction.value = ''
+}
+
+function applyRevisePreset(text: string) {
+  reviseInstruction.value = text
+  submitRevise()
+}
+
+async function submitRevise() {
+  const instruction = reviseInstruction.value.trim()
+  if (!instruction || !editor.content.trim()) {
+    MessagePlugin.warning('请先确保有公文正文并输入修改要求')
+    return
+  }
+  const previousContent = editor.content
+  revising.value = true
+  try {
+    const { data } = await request.post<ApiResult<{ content: string; summary: string; draft?: AiDocDraft }>>(
+      '/doc-studio/revise',
+      {
+        draftId: activeDraftId.value,
+        title: editor.title,
+        docType: editor.docType,
+        currentContent: editor.content,
+        instruction,
+        history: revisionHistory.value.slice(-6)
+      }
+    )
+    if (data.data?.content) {
+      contentUndoStack.value.push(previousContent)
+      if (contentUndoStack.value.length > 10) {
+        contentUndoStack.value.shift()
+      }
+      editor.content = data.data.content
+      const summary = data.data.summary || '已完成修改'
+      lastReviseSummary.value = summary
+      revisionHistory.value.push({ instruction, summary })
+      reviseInstruction.value = ''
+      if (data.data.draft) {
+        const idx = drafts.value.findIndex((d) => d.id === data.data.draft!.id)
+        if (idx >= 0) drafts.value[idx] = data.data.draft
+      }
+      MessagePlugin.success('AI 已按要求修订正文（可随时撤销上一版）')
+    }
+  } finally {
+    revising.value = false
+  }
+}
+
+function undoRevision() {
+  const prev = contentUndoStack.value.pop()
+  if (prev !== undefined) {
+    editor.content = prev
+    revisionHistory.value.pop()
+    lastReviseSummary.value = revisionHistory.value.length > 0
+      ? revisionHistory.value[revisionHistory.value.length - 1].summary
+      : ''
+    MessagePlugin.info('已回退到上一版正文')
+  }
 }
 
 function createBlankDraft() {
@@ -823,6 +953,85 @@ onMounted(async () => {
   .draft-del-btn {
     opacity: 1;
   }
+}
+
+.revise-bar {
+  border-top: 1px solid var(--ys-border);
+  background: var(--ys-bg-subtle);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.revise-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.revise-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.revise-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ys-ink-primary);
+  margin-right: 4px;
+}
+
+.revise-chip {
+  border: 1px solid var(--ys-border);
+  background: var(--ys-bg-surface);
+  color: var(--ys-ink-secondary);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.revise-chip:hover:not(:disabled) {
+  border-color: var(--ys-brand);
+  color: var(--ys-brand);
+}
+
+.revise-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.revise-meta-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.revise-ctx-tag {
+  font-size: 11.5px;
+  color: var(--ys-ink-muted);
+}
+
+.revise-summary {
+  font-size: 12.5px;
+  color: var(--ys-ink-secondary);
+  background: var(--ys-bg-surface);
+  border: 1px solid var(--ys-border);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+.revise-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 @media (max-width: 540px) {

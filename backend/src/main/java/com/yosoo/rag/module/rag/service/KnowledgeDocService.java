@@ -16,6 +16,7 @@ import com.yosoo.rag.module.rag.mapper.KbCategoryMapper;
 import com.yosoo.rag.module.rag.mapper.KbChunkMapper;
 import com.yosoo.rag.module.rag.mapper.KnowledgeDocMapper;
 import com.yosoo.rag.module.rag.pipeline.AclFilterBuilder;
+import com.yosoo.rag.module.rag.pipeline.DocumentOcrService;
 import com.yosoo.rag.module.rag.pipeline.TextChunker;
 import com.yosoo.rag.module.system.service.AuditLogService;
 import com.yosoo.rag.module.system.service.SysConfigService;
@@ -55,6 +56,7 @@ public class KnowledgeDocService {
     private final KnowledgeDocMapper knowledgeDocMapper;
     private final KbChunkMapper chunkMapper;
     private final AclFilterBuilder aclFilterBuilder;
+    private final DocumentOcrService documentOcrService;
     private final TextChunker textChunker;
     private final SysConfigService sysConfigService;
     private final AuditLogService auditLogService;
@@ -144,7 +146,8 @@ public class KnowledgeDocService {
         String fullText = extractText(bytes, originalFilename);
 
         if (!StringUtils.hasText(fullText)) {
-            throw new BusinessException(ErrorCode.RAG_DOC_PARSE_FAILED, "未能从文件中提取到有效文本内容");
+            throw new BusinessException(ErrorCode.RAG_DOC_PARSE_FAILED,
+                    "未能从文件中提取到有效文本内容（若为加密 PDF 或极度模糊扫描件，请解密或提供清晰版后重试）");
         }
 
         Long effectiveCategoryId = categoryId != null ? categoryId : 1L;
@@ -557,6 +560,10 @@ public class KnowledgeDocService {
             if (lower.endsWith(".md") || lower.endsWith(".txt")) {
                 return new String(bytes, StandardCharsets.UTF_8).trim();
             }
+            String ext = resolveExtension(filename);
+            if (documentOcrService.isImageExtension(ext)) {
+                return documentOcrService.extractAndCleanText(bytes, filename);
+            }
             ByteArrayResource resource = new ByteArrayResource(bytes) {
                 @Override
                 public String getFilename() {
@@ -564,11 +571,21 @@ public class KnowledgeDocService {
                 }
             };
             TikaDocumentReader reader = new TikaDocumentReader(resource);
-            return reader.get().stream()
+            String extracted = reader.get().stream()
                     .map(Document::getText)
                     .filter(StringUtils::hasText)
                     .reduce("", (a, b) -> a + "\n" + b)
                     .trim();
+
+            if ("pdf".equals(ext) && extracted.replaceAll("\\s+", "").length() < 20) {
+                log.info("PDF 文字层为空或过短（{} chars），自动触发扫描件 OCR + DeepSeek 校对: {}",
+                        extracted.length(), filename);
+                String ocrText = documentOcrService.extractAndCleanText(bytes, filename);
+                if (StringUtils.hasText(ocrText)) {
+                    return ocrText;
+                }
+            }
+            return extracted;
         } catch (Exception ex) {
             log.error("文档解析失败: {}", filename, ex);
             throw new BusinessException(ErrorCode.RAG_DOC_PARSE_FAILED, "文档解析失败: " + ex.getMessage());

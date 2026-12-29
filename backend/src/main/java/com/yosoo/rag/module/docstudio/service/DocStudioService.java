@@ -8,6 +8,7 @@ import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.module.agent.service.LlmProviderService;
 import com.yosoo.rag.module.docstudio.dto.ComplianceReviewRequest;
 import com.yosoo.rag.module.docstudio.dto.DraftGenerateRequest;
+import com.yosoo.rag.module.docstudio.dto.DraftReviseRequest;
 import com.yosoo.rag.module.docstudio.dto.DraftSaveRequest;
 import com.yosoo.rag.module.docstudio.dto.PublishToKbRequest;
 import com.yosoo.rag.module.docstudio.entity.AiDocDraft;
@@ -42,6 +43,18 @@ public class DocStudioService {
     private static final String GENERATE_SYSTEM_PROMPT = """
             你是企业资深公文与制度起草专家。请严格依据提供的企业现行制度上下文，使用规范的中文公文与企业文档格式，
             直接输出结构清晰、条款严谨的 Markdown 正文（包含标题、核心章节、执行要求及落款/生效说明），不要输出多余解释。
+            """;
+
+    private static final String REVISE_SYSTEM_PROMPT = """
+            你是企业资深公文与制度修订专家。用户会提供“当前最新版公文正文”、“历史修订摘要（已应用到最新正文中）”以及“本次修改需求”。
+            请严格遵守以下要求：
+            1. 仅针对“本次修改需求”精准修订正文，同时保留历史修订中已经确认的内容，不要无故丢失原有重要条款、文号、日期或落款；
+            2. 若提供了企业现行制度参考，修订内容须与公司制度保持一致；
+            3. 严格按以下两段格式输出（不要使用额外 Markdown 代码块包裹整个响应）：
+            ===SUMMARY===
+            用 1~2 句话简明概括本次修改了哪些要点
+            ===CONTENT===
+            输出修订后的完整 Markdown 公文正文
             """;
 
     private static final String REVIEW_SYSTEM_PROMPT = """
@@ -167,6 +180,138 @@ public class DocStudioService {
                 draft != null ? String.valueOf(draft.getId()) : "ADHOC",
                 String.format("执行 AI 合规审查 (字数=%d, 命中制度=%d)", content.length(), citations.size()));
         return Map.of("report", report, "citations", citations);
+    }
+
+    public Map<String, Object> reviseDraft(DraftReviseRequest req, LoginUser user) {
+        long startMs = System.currentTimeMillis();
+        AiDocDraft draft = req.getDraftId() != null ? requireOwnedDraft(req.getDraftId(), user) : null;
+        String baseContent = StringUtils.hasText(req.getCurrentContent())
+                ? req.getCurrentContent().trim()
+                : (draft != null && StringUtils.hasText(draft.getContent()) ? draft.getContent().trim() : "");
+        if (!StringUtils.hasText(baseContent)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "当前公文正文为空，请先起草或输入内容后再修改");
+        }
+
+        String title = StringUtils.hasText(req.getTitle())
+                ? req.getTitle().trim()
+                : (draft != null ? draft.getTitle() : "未命名公文");
+        String docType = StringUtils.hasText(req.getDocType())
+                ? normalizeDocType(req.getDocType())
+                : (draft != null ? draft.getDocType() : "NOTICE");
+        String instruction = req.getInstruction().trim();
+
+        String ragQuery = truncate(title + " " + instruction, 260);
+        List<RagCitation> citations = ragChatService.retrieveAuthorizedCitations(ragQuery, user);
+
+        String historyContext = formatRevisionHistory(req.getHistory());
+        String boundedContent = truncate(baseContent, 12000);
+
+        String revisedContent = baseContent;
+        String summary = "已按要求完成公文修订。";
+
+        if (!properties.getAi().isMockEnabled()) {
+            try {
+                ChatClient chatClient = resolveChatClient();
+                if (chatClient != null) {
+                    String userPrompt = """
+                            【公文类型】%s（%s）
+                            【公文标题】%s
+
+                            【最近修订上下文（已生效至下方正文，仅供保持上下文连贯）】
+                            %s
+
+                            【参考企业现行制度】
+                            %s
+
+                            【当前最新版公文正文】
+                            %s
+
+                            【本次修改需求】
+                            %s
+                            """.formatted(
+                            docTypeLabel(docType), docType, title,
+                            historyContext,
+                            formatCitationsContext(citations),
+                            boundedContent,
+                            instruction
+                    );
+                    String raw = chatClient.prompt()
+                            .system(REVISE_SYSTEM_PROMPT)
+                            .user(userPrompt)
+                            .call()
+                            .content();
+                    if (StringUtils.hasText(raw)) {
+                        String[] parsed = parseRevisionOutput(raw);
+                        if (StringUtils.hasText(parsed[0])) {
+                            summary = parsed[0];
+                        }
+                        if (StringUtils.hasText(parsed[1])) {
+                            revisedContent = parsed[1];
+                        }
+                    }
+                }
+            } catch (Exception ex) {
+                log.error("LLM 公文修订失败: {}", ex.getMessage(), ex);
+                ragChatService.logAiQuery(user, "DOC_REVISE", instruction, null, citations, startMs, "FAIL", ex.getMessage());
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "AI 公文修订失败: " + ex.getMessage());
+            }
+        } else {
+            revisedContent = baseContent + "\n\n> [模拟修订补充] " + instruction;
+            summary = "模拟模式：已在正文末尾追加修订说明。";
+        }
+
+        if (draft != null) {
+            draft.setTitle(title);
+            draft.setDocType(docType);
+            draft.setContent(revisedContent);
+            draft.setUpdatedAt(LocalDateTime.now());
+            draftMapper.updateById(draft);
+        }
+
+        ragChatService.logAiQuery(user, "DOC_REVISE", title + " | " + instruction, revisedContent, citations, startMs, "SUCCESS", null);
+        auditLogService.record(user, "DOC_STUDIO", "AI_REVISE",
+                draft != null ? String.valueOf(draft.getId()) : "ADHOC",
+                "AI 修订公文《" + title + "》：" + truncate(instruction, 120));
+
+        Map<String, Object> resp = new java.util.LinkedHashMap<>();
+        resp.put("content", revisedContent);
+        resp.put("summary", summary);
+        resp.put("citations", citations);
+        if (draft != null) {
+            resp.put("draft", draft);
+        }
+        return resp;
+    }
+
+    private String formatRevisionHistory(List<DraftReviseRequest.RevisionTurn> history) {
+        if (history == null || history.isEmpty()) {
+            return "（无历史修订，本次为首次修订）";
+        }
+        int start = Math.max(0, history.size() - 6);
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < history.size(); i++) {
+            DraftReviseRequest.RevisionTurn turn = history.get(i);
+            if (turn == null || !StringUtils.hasText(turn.getInstruction())) {
+                continue;
+            }
+            sb.append(i - start + 1).append(". 用户要求：").append(truncate(turn.getInstruction().trim(), 160));
+            if (StringUtils.hasText(turn.getSummary())) {
+                sb.append(" → 已调整：").append(truncate(turn.getSummary().trim(), 160));
+            }
+            sb.append("\n");
+        }
+        return sb.isEmpty() ? "（无历史修订）" : sb.toString().trim();
+    }
+
+    private String[] parseRevisionOutput(String raw) {
+        String trimmed = raw.trim();
+        int contentIdx = trimmed.indexOf("===CONTENT===");
+        if (contentIdx >= 0) {
+            String summaryPart = trimmed.substring(0, contentIdx).replace("===SUMMARY===", "").trim();
+            String contentPart = trimmed.substring(contentIdx + "===CONTENT===".length()).trim();
+            return new String[]{summaryPart, contentPart};
+        }
+        return new String[]{"已按您的要求完成公文修订。", trimmed};
     }
 
     @Transactional(rollbackFor = Exception.class)

@@ -53,7 +53,13 @@ import java.util.stream.Collectors;
 public class RagChatService {
 
     private static final String DEFAULT_SYSTEM_PROMPT =
-            "你是 YoosooRAG 企业制度与流程助手。严格依据参考资料回答，禁止编造公司未规定的条款，回答末尾注明引用制度标题。";
+            "你是 YoosooRAG 企业制度与流程助手。优先依据参考企业制度准确回答并注明出处；在不违背公司硬性规定的前提下，可结合实操经验给出清晰建议。";
+    private static final String AI_ENHANCE_APPENDIX = """
+
+            【回答模式：制度优先 + AI 增强】
+            1. 若命中了企业制度参考资料：先用「### 企业制度依据」准确提炼公司规定（金额、天数、审批节点严格忠于原文并标注《制度标题》），再视需要补充「### AI 实操建议与优化」（如填单话术、注意事项、计算示例、风险提醒），清晰区分公司规定与 AI 建议；
+            2. 若未命中企业制度：先明确告知「当前企业知识库暂未收录相关内部制度」，再结合通用国家法规或企业管理最佳实践给出有价值的参考解答，不要生硬拒答。
+            """;
     private static final String STRICT_RAG_REFUSAL =
             "当前智能体已开启严格制度溯源模式，在您的权限与绑定知识库范围内未检索到相关条款，为避免编造请补充关键词或联系相关部门核实。";
     private static final int MEMORY_WINDOW = 6;
@@ -517,7 +523,15 @@ public class RagChatService {
         Double similarityThreshold = (agent != null && agent.getSimilarityThreshold() != null)
                 ? agent.getSimilarityThreshold() : null;
         boolean enableRag = agent == null || !Boolean.FALSE.equals(agent.getEnableRag());
-        boolean strictRagOnly = agent != null && Boolean.TRUE.equals(agent.getStrictRagOnly());
+        boolean strictRagOnly;
+        if (request.getAiEnhance() != null) {
+            strictRagOnly = !Boolean.TRUE.equals(request.getAiEnhance());
+        } else {
+            strictRagOnly = agent != null && Boolean.TRUE.equals(agent.getStrictRagOnly());
+        }
+        if (enableRag && !strictRagOnly) {
+            systemPrompt = systemPrompt + "\n" + AI_ENHANCE_APPENDIX;
+        }
         boolean enablePiiMask = agent == null || !Boolean.FALSE.equals(agent.getEnablePiiMask());
 
         Set<Long> categoryIds;
@@ -720,23 +734,43 @@ public class RagChatService {
     }
 
     private String buildContextualRetrievalQuery(String question, List<Message> history) {
-        if (!StringUtils.hasText(question) || history == null || history.isEmpty()) {
+        if (!StringUtils.hasText(question)) {
             return question;
         }
-        String trimmed = question.trim();
-        if (trimmed.length() > 28 && !containsReferentialWord(trimmed)) {
-            return question;
-        }
-        for (int i = history.size() - 1; i >= 0; i--) {
-            if (history.get(i) instanceof UserMessage userMsg && StringUtils.hasText(userMsg.getText())) {
-                String prev = userMsg.getText().trim();
-                if (prev.length() > 80) {
-                    prev = prev.substring(0, 80);
+        String base = question.trim();
+        if (history != null && !history.isEmpty() && (base.length() <= 28 || containsReferentialWord(base))) {
+            for (int i = history.size() - 1; i >= 0; i--) {
+                if (history.get(i) instanceof UserMessage userMsg && StringUtils.hasText(userMsg.getText())) {
+                    String prev = userMsg.getText().trim();
+                    if (prev.length() > 80) {
+                        prev = prev.substring(0, 80);
+                    }
+                    base = prev + " " + base;
+                    break;
                 }
-                return prev + " " + trimmed;
             }
         }
-        return question;
+        return expandQueryWithSynonyms(base);
+    }
+
+    private String expandQueryWithSynonyms(String query) {
+        StringBuilder sb = new StringBuilder(query);
+        if (containsAny(query, "酒店", "住宿", "出差", "差旅", "报销")) {
+            sb.append(" 差旅 住宿费 报销 标准 上限");
+        }
+        if (containsAny(query, "放假", "节假日", "春节", "国庆", "元旦", "清明", "劳动节", "端午", "中秋", "调休")) {
+            sb.append(" 法定节假日 放假 调休 通知");
+        }
+        if (containsAny(query, "请假", "年假", "病假", "事假", "考勤", "休假")) {
+            sb.append(" 考勤 休假 请假 审批 诊断证明");
+        }
+        if (containsAny(query, "采购", "买", "设备", "显示器", "电脑", "比价")) {
+            sb.append(" 采购 设备 预算 比价 供应商");
+        }
+        if (containsAny(query, "合同", "用印", "盖章", "付款", "违约")) {
+            sb.append(" 合同 用印 付款 违约 评审");
+        }
+        return sb.toString();
     }
 
     private boolean containsReferentialWord(String question) {

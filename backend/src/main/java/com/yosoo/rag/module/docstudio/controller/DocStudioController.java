@@ -4,6 +4,7 @@ import com.yosoo.rag.common.api.Result;
 import com.yosoo.rag.common.security.SecurityContextHelper;
 import com.yosoo.rag.module.docstudio.dto.ComplianceReviewRequest;
 import com.yosoo.rag.module.docstudio.dto.DraftGenerateRequest;
+import com.yosoo.rag.module.docstudio.dto.DraftReviseRequest;
 import com.yosoo.rag.module.docstudio.dto.DraftSaveRequest;
 import com.yosoo.rag.module.docstudio.dto.PublishToKbRequest;
 import com.yosoo.rag.module.docstudio.entity.AiDocDraft;
@@ -63,6 +64,12 @@ public class DocStudioController {
     @PostMapping("/review")
     public Result<Map<String, Object>> reviewCompliance(@Valid @RequestBody ComplianceReviewRequest request) {
         return Result.ok(docStudioService.reviewCompliance(request, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "AI 按用户需求多轮对话式修订公文（自动控制上下文窗口）")
+    @PostMapping("/revise")
+    public Result<Map<String, Object>> reviseDraft(@Valid @RequestBody DraftReviseRequest request) {
+        return Result.ok(docStudioService.reviseDraft(request, SecurityContextHelper.getCurrentUser()));
     }
 
     @Operation(summary = "将公文草稿一键发布至企业知识库")

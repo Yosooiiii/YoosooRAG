@@ -14,4 +14,5 @@ public class RagChatRequest {
     private Long agentId;
     private Long providerId;
     private String modelName;
+    private Boolean aiEnhance;
 }
