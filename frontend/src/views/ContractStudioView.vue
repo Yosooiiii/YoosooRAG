@@ -240,8 +240,9 @@
             <div style="font-size: 14px; font-weight: 600; color: #000000; margin-bottom: 8px">当前为空白合同画布</div>
             <div style="margin-bottom: 14px">从左侧点击或拖拽任意原子组件、自定义组件或业务积木到这里自由搭建</div>
             <div style="display: flex; justify-content: center; gap: 10px; flex-wrap: wrap">
+              <t-button size="small" theme="primary" @click="openAiImportDialog">✨ 上传 PDF / Word，AI 自动拼装合同</t-button>
               <t-button size="small" variant="outline" @click="libraryVisible = true">📋 从模板库套用已有范本</t-button>
-              <t-button v-if="hasLocalDraft" size="small" theme="primary" variant="outline" @click="restoreLocalDraft">♻ 恢复上次未保存草稿</t-button>
+              <t-button v-if="hasLocalDraft" size="small" variant="outline" @click="restoreLocalDraft">♻ 恢复上次未保存草稿</t-button>
             </div>
           </div>
 
@@ -1374,6 +1375,68 @@
       </div>
     </t-dialog>
 
+    <!-- AI 解析 PDF / Word 自动拼装合同组件弹窗 -->
+    <t-dialog v-model:visible="aiImportVisible" header="✨ AI 解析 PDF / Word 文档自动拼装合同组件" width="680px" :footer="false">
+      <div class="cs-studio-intro">
+        上传现有的 <strong>PDF、Word (.docx/.doc)、TXT、Markdown 或合同扫描件</strong>，AI 将自动提取全文、识别合同抬头/商品明细表/条款/签章区并拆解拼装为可拖拽组件，同时将关键字段自动参数化为动态变量。
+      </div>
+      <div
+        class="cs-ai-dropzone"
+        @dragover.prevent
+        @drop.prevent="onAiDocDrop"
+        @click="aiDocInputRef?.click()"
+      >
+        <div v-if="!aiSelectedFile" class="cs-ai-drop-empty">
+          <strong>点击选择或拖拽 PDF / Word 合同文件到此处</strong>
+          <span>支持 .pdf / .docx / .doc / .txt / .md / 扫描图片（最大 20MB）</span>
+        </div>
+        <div v-else class="cs-ai-drop-picked">
+          <strong>📄 {{ aiSelectedFile.name }}</strong>
+          <span>{{ (aiSelectedFile.size / 1024).toFixed(1) }} KB · 点击可更换文件</span>
+        </div>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; margin: 12px 0">
+        <t-checkbox v-model="aiParameterize">自动将公司名、金额、编号、日期等参数化为变量</t-checkbox>
+        <t-button theme="primary" :loading="aiParsing" :disabled="!aiSelectedFile" @click="runAiDocParse">
+          {{ aiParsing ? 'AI 正在解析并拼装组件...' : '✨ 开始 AI 解析拼装' }}
+        </t-button>
+      </div>
+
+      <div v-if="aiParseResult" class="cs-ai-result-box">
+        <div class="cs-rows-head">
+          <strong>解析完成：{{ aiParseResult.name }}</strong>
+          <div style="display: flex; gap: 6px">
+            <t-tag size="small" variant="light" theme="primary">
+              {{ aiParseResult.engine === 'AI_LLM' ? 'AI 大模型拆解' : '智能规则引擎拆解' }}
+            </t-tag>
+            <t-tag size="small" variant="outline">{{ aiParseResult.blocks?.length || 0 }} 个组件</t-tag>
+            <t-tag size="small" variant="outline">{{ aiParseResult.variables?.length || 0 }} 个变量</t-tag>
+            <t-tag size="small" variant="outline">{{ aiParseResult.costMs }}ms</t-tag>
+          </div>
+        </div>
+        <div class="cs-ai-blk-chips">
+          <span v-for="(b, bi) in aiParseResult.blocks || []" :key="bi" class="cs-ai-blk-chip">
+            {{ bi + 1 }}. {{ blockLabel(b.type) }}{{ b.title ? `（${String(b.title).slice(0, 14)}）` : '' }}
+          </span>
+        </div>
+        <div v-if="aiParseResult.variables?.length" class="cs-ai-vars-preview">
+          <div style="font-size: 11.5px; font-weight: 600; margin-bottom: 4px">自动提取的动态变量：</div>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px">
+            <span v-for="(v, vi) in aiParseResult.variables" :key="vi" class="cs-ai-var-pill">
+              {{ v.label || v.key }}: <strong>{{ v.defaultValue || '待填' }}</strong>
+            </span>
+          </div>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px">
+          <t-button size="small" variant="outline" @click="applyAiParsedResult('append')">追加到当前画布末尾</t-button>
+          <t-button size="small" theme="primary" @click="applyAiParsedResult('replace')">替换画布并开始编辑</t-button>
+        </div>
+      </div>
+    </t-dialog>
+
+    <input ref="aiDocInputRef" type="file" accept=".pdf,.docx,.doc,.txt,.md,.png,.jpg,.jpeg" style="display: none" @change="onAiDocPicked" />
+
     <!-- 块级原始 JSON Schema 编辑器（100% 深度定制） -->
     <t-dialog v-model:visible="blockJsonVisible" header="🔧 块级原始 JSON Schema 编辑器" width="680px" @confirm="applyBlockJsonEditor">
       <div class="cs-studio-intro">
@@ -1666,6 +1729,7 @@ const exportOptions = [
 ]
 
 const toolsDropdownOptions = computed(() => [
+  { content: '✨ AI 解析 PDF/Word 拼装合同', value: 'ai_import_doc' },
   { content: `📋 模板管理库 (${templates.value.length})`, value: 'library' },
   { content: '🧩 打开原子组件工坊', value: 'comp_studio' },
   { content: '📄 防跨页截断检测', value: 'page_break_scan' },
@@ -1680,7 +1744,8 @@ const toolsDropdownOptions = computed(() => [
 
 function onToolsClick(item: any) {
   const v = item?.value
-  if (v === 'library') libraryVisible.value = true
+  if (v === 'ai_import_doc') openAiImportDialog()
+  else if (v === 'library') libraryVisible.value = true
   else if (v === 'comp_studio') router.push('/component-studio')
   else if (v === 'page_break_scan') scanPageBreakRisks()
   else if (v === 'auto_num') autoNumberClauses()
@@ -1712,6 +1777,12 @@ let canvasResizeObserver: ResizeObserver | null = null
 let paperResizeObserver: ResizeObserver | null = null
 const blockJsonVisible = ref(false)
 const blockJsonDraft = ref('')
+const aiImportVisible = ref(false)
+const aiSelectedFile = ref<File | null>(null)
+const aiParameterize = ref(true)
+const aiParsing = ref(false)
+const aiParseResult = ref<any>(null)
+const aiDocInputRef = ref<HTMLInputElement | null>(null)
 const saving = ref(false)
 const isDirty = ref(false)
 const blocks = ref<ContractBlock[]>([])
@@ -2571,6 +2642,77 @@ function restoreLocalDraft() {
   }
 }
 
+function openAiImportDialog() {
+  aiSelectedFile.value = null
+  aiParseResult.value = null
+  aiImportVisible.value = true
+}
+
+function onAiDocPicked(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  if (input.files?.[0]) {
+    aiSelectedFile.value = input.files[0]
+    aiParseResult.value = null
+  }
+  input.value = ''
+}
+
+function onAiDocDrop(ev: DragEvent) {
+  const f = ev.dataTransfer?.files?.[0]
+  if (f) {
+    aiSelectedFile.value = f
+    aiParseResult.value = null
+  }
+}
+
+async function runAiDocParse() {
+  if (!aiSelectedFile.value) return
+  aiParsing.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', aiSelectedFile.value)
+    fd.append('parameterize', String(aiParameterize.value))
+    const { data } = await request.post<ApiResult<any>>(
+      '/doc-studio/contract-templates/ai-parse-doc',
+      fd,
+      { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 }
+    )
+    aiParseResult.value = data.data
+    MessagePlugin.success(`解析成功：已智能拼装 ${data.data?.blocks?.length || 0} 个可编辑合同组件！`)
+  } finally {
+    aiParsing.value = false
+  }
+}
+
+function applyAiParsedResult(mode: 'replace' | 'append') {
+  if (!aiParseResult.value) return
+  pushUndoSnapshot()
+  const newBlocks: ContractBlock[] = JSON.parse(JSON.stringify(aiParseResult.value.blocks || []))
+  const newVars: ContractVariable[] = JSON.parse(JSON.stringify(aiParseResult.value.variables || []))
+  if (mode === 'replace') {
+    tplMeta.id = null
+    tplMeta.templateCode = ''
+    selectedId.value = undefined
+    tplMeta.name = aiParseResult.value.name || 'AI 解析生成合同'
+    tplMeta.category = aiParseResult.value.category || 'SERVICE'
+    tplMeta.description = aiParseResult.value.description || ''
+    blocks.value = newBlocks
+    variables.value = newVars
+    selectedIdx.value = blocks.value.length > 0 ? 0 : -1
+  } else {
+    blocks.value.push(...newBlocks)
+    for (const nv of newVars) {
+      if (nv.key && !variables.value.some((v) => v.key === nv.key)) {
+        variables.value.push(nv)
+      }
+    }
+    selectedIdx.value = blocks.value.length - 1
+  }
+  aiImportVisible.value = false
+  isDirty.value = true
+  MessagePlugin.success(mode === 'replace' ? '已将 AI 拆解的合同组件加载到画布，可继续自由拖拽微调！' : '已追加到当前画布末尾')
+}
+
 function createBlankTemplate() {
   selectedId.value = undefined
   tplMeta.id = null
@@ -2834,6 +2976,9 @@ onMounted(async () => {
     }
   }
   createBlankTemplate()
+  if (route.query.aiImport === '1') {
+    openAiImportDialog()
+  }
 })
 
 onBeforeUnmount(() => {
@@ -3056,4 +3201,13 @@ onBeforeUnmount(() => {
 .cs-signpad-wrap { display: flex; flex-direction: column; gap: 8px; }
 .cs-sign-canvas { border: 1.5px dashed #94a3b8; border-radius: 8px; cursor: crosshair; background: #fff; }
 .cs-signpad-bar { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #64748b; }
+.cs-ai-dropzone { border: 2px dashed #94a3b8; border-radius: 10px; padding: 28px 16px; text-align: center; background: #f8fafc; cursor: pointer; transition: all 0.15s; }
+.cs-ai-dropzone:hover { border-color: #0052d9; background: #eff6ff; }
+.cs-ai-drop-empty, .cs-ai-drop-picked { display: flex; flex-direction: column; gap: 6px; color: #000000; font-size: 13px; }
+.cs-ai-drop-empty span, .cs-ai-drop-picked span { font-size: 12px; color: #475569; }
+.cs-ai-result-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; background: #f8fafc; color: #000000; }
+.cs-ai-blk-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; max-height: 150px; overflow-y: auto; }
+.cs-ai-blk-chip { font-size: 11.5px; background: #fff; border: 1px solid #cbd5e1; border-radius: 5px; padding: 2px 7px; color: #000000; }
+.cs-ai-vars-preview { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #cbd5e1; }
+.cs-ai-var-pill { font-size: 11.5px; background: #eff6ff; border-radius: 4px; padding: 2px 7px; color: #000000; }
 </style>

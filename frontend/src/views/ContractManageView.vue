@@ -36,7 +36,10 @@
           </t-button>
         </div>
 
-        <div class="cm-toolbar-right">
+        <div class="cm-toolbar-right" style="display: flex; gap: 8px">
+          <t-button variant="outline" theme="primary" @click="router.push('/contract-studio?aiImport=1')">
+            ✨ AI 导入 PDF/Word 生成合同
+          </t-button>
           <t-button theme="primary" @click="router.push('/contract-studio?new=1')">
             <template #icon><AddIcon /></template>
             新建空白合同模板

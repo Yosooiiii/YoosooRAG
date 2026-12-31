@@ -5,12 +5,15 @@ import com.yosoo.rag.common.api.Result;
 import com.yosoo.rag.common.security.SecurityContextHelper;
 import com.yosoo.rag.module.docstudio.dto.ContractTemplateRequest;
 import com.yosoo.rag.module.docstudio.entity.ContractTemplate;
+import com.yosoo.rag.module.docstudio.service.ContractDocAiParserService;
 import com.yosoo.rag.module.docstudio.service.ContractTemplateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Map;
@@ -22,6 +25,7 @@ import java.util.Map;
 public class ContractTemplateController {
 
     private final ContractTemplateService contractTemplateService;
+    private final ContractDocAiParserService contractDocAiParserService;
 
     @Operation(summary = "查询合同模板列表")
     @GetMapping
@@ -114,6 +118,17 @@ public class ContractTemplateController {
                 body.get("name"),
                 body.get("blocksJson"),
                 SecurityContextHelper.getCurrentUser()
+        ));
+    }
+
+    @Operation(summary = "AI 解析上传的 PDF / Word 合同文档并自动拆解拼装为可视化组件与变量")
+    @AuditLog(module = "CONTRACT_STUDIO", action = "AI_PARSE_DOC")
+    @PostMapping(value = "/ai-parse-doc", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<Map<String, Object>> aiParseDoc(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "parameterize", defaultValue = "true") boolean parameterize) {
+        return Result.ok(contractDocAiParserService.parseDocumentToContractBlocks(
+                file, parameterize, SecurityContextHelper.getCurrentUser()
         ));
     }
 
