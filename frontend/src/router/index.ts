@@ -19,6 +19,7 @@ const router = createRouter({
         { path: 'doc-studio', name: 'DocStudio', component: () => import('@/views/DocStudioView.vue'), meta: { title: 'AI 公文与合规', perm: 'doc:studio:use' } },
         { path: 'contracts', name: 'ContractManage', component: () => import('@/views/ContractManageView.vue'), meta: { title: '合同模板管理' } },
         { path: 'contract-studio/:id?', name: 'ContractStudio', component: () => import('@/views/ContractStudioView.vue'), meta: { title: '可视化合同画板' } },
+        { path: 'component-studio', name: 'ComponentStudio', component: () => import('@/views/ComponentStudioView.vue'), meta: { title: '原子组件工坊' } },
         { path: 'approvals', name: 'Approvals', component: () => import('@/views/ApprovalView.vue'), meta: { title: 'OA 审批中心' } },
         { path: 'oa/designer', name: 'WorkflowDesigner', component: () => import('@/views/WorkflowDesignerView.vue'), meta: { title: '流程画板设计器', perm: 'oa:process:design' } },
         { path: 'oa/form-designer', name: 'FormDesigner', component: () => import('@/views/FormDesignerView.vue'), meta: { title: '动态表单设计器' } },

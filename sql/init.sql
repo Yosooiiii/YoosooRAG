@@ -387,6 +387,21 @@ CREATE TABLE IF NOT EXISTS doc_contract_template (
     updated_at          TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS doc_contract_component (
+    id              BIGSERIAL PRIMARY KEY,
+    component_code  VARCHAR(64)  NOT NULL UNIQUE,
+    name            VARCHAR(128) NOT NULL,
+    category        VARCHAR(32)  NOT NULL DEFAULT 'CUSTOM',
+    icon            VARCHAR(16)  NOT NULL DEFAULT '🧩',
+    description     VARCHAR(255),
+    blocks_json     TEXT         NOT NULL,
+    is_builtin      BOOLEAN      NOT NULL DEFAULT FALSE,
+    usage_count     INT          NOT NULL DEFAULT 0,
+    created_by      VARCHAR(64),
+    created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS ai_agent (
     id                   BIGSERIAL PRIMARY KEY,
     agent_code           VARCHAR(64)  NOT NULL UNIQUE,

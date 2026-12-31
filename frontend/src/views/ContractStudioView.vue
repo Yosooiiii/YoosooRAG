@@ -23,7 +23,7 @@
           <template #icon><AddIcon /></template>
           新建
         </t-button>
-        <t-button size="small" variant="outline" title="用最细粒度原子从零设计并保存全新的自定义组件" @click="openComposeModal">
+        <t-button size="small" variant="outline" title="前往独立「原子组件工坊」设计并管理可复用自定义组件" @click="router.push('/component-studio')">
           🧩 原子组件工坊
         </t-button>
         <t-button size="small" variant="text" title="检测哪些组件跨越 A4 页边界，打印时自动整体顺延防截断" @click="scanPageBreakRisks">
@@ -108,21 +108,20 @@
           </div>
 
           <div v-if="customComponents.length > 0" class="cs-group-label" style="margin-top: 12px">
-            🧩 我的自定义复合组件 ({{ customComponents.length }})
+            🧩 自定义组件库 ({{ customComponents.length }})
           </div>
           <div v-if="customComponents.length > 0" class="cs-block-palette">
             <div
-              v-for="(cc, cIdx) in customComponents"
+              v-for="cc in customComponents"
               :key="cc.id"
               class="cs-palette-item"
               @click="insertCustomComponent(cc)"
             >
-              <span class="cs-palette-icon is-custom">🧩</span>
+              <span class="cs-palette-icon is-custom">{{ cc.icon || '🧩' }}</span>
               <div class="cs-palette-info" style="flex: 1">
                 <strong>{{ cc.name }}</strong>
-                <span>包含 {{ cc.blocks.length }} 个原子组件 · 点击插入</span>
+                <span>包含 {{ cc.blocks.length }} 个原子块 · 点击插入</span>
               </div>
-              <button type="button" class="cs-del-mini" title="删除自定义组件" @click.stop="removeCustomComponent(cIdx)">×</button>
             </div>
           </div>
 
@@ -1555,22 +1554,27 @@ const businessPalette: { type: BlockType; label: string; desc: string; icon: str
 const allPalette = [...atomicPalette, ...tradePalette, ...businessPalette]
 
 interface CustomCompositeComponent {
-  id: string
+  id: number | string
   name: string
+  icon?: string
   blocks: ContractBlock[]
 }
 
-const CUSTOM_COMP_KEY = 'yosoo_contract_custom_components_v1'
 const customComponents = ref<CustomCompositeComponent[]>([])
 const composeModalVisible = ref(false)
 const composeName = ref('')
 const studioDraftBlocks = ref<ContractBlock[]>([])
 const straddlingBlockIds = ref<Set<string>>(new Set())
 
-function loadCustomComponents() {
+async function loadCustomComponents() {
   try {
-    const raw = localStorage.getItem(CUSTOM_COMP_KEY)
-    if (raw) customComponents.value = JSON.parse(raw)
+    const { data } = await request.get<ApiResult<any[]>>('/doc-studio/components')
+    const list = data.data || []
+    customComponents.value = list.map((item) => {
+      let parsedBlocks: ContractBlock[] = []
+      try { parsedBlocks = JSON.parse(item.blocksJson || '[]') } catch { parsedBlocks = [] }
+      return { id: item.id, name: item.name, icon: item.icon || '🧩', blocks: parsedBlocks }
+    })
   } catch { /* ignore */ }
 }
 
@@ -1636,16 +1640,20 @@ function loadTradeSigAtomPreset() {
   ]
 }
 
-function saveStudioComponent() {
+async function saveStudioComponent() {
   if (!composeName.value.trim() || studioDraftBlocks.value.length === 0) {
     MessagePlugin.warning('请填写组件名称并至少添加 1 个底层原子')
     return
   }
-  const picked = studioDraftBlocks.value.map((b) => JSON.parse(JSON.stringify(b)))
-  customComponents.value.unshift({ id: `cc_${Date.now()}`, name: composeName.value.trim(), blocks: picked })
-  localStorage.setItem(CUSTOM_COMP_KEY, JSON.stringify(customComponents.value))
+  await request.post('/doc-studio/components', {
+    name: composeName.value.trim(),
+    category: 'CUSTOM',
+    icon: '🧩',
+    blocksJson: JSON.stringify(studioDraftBlocks.value)
+  })
   composeModalVisible.value = false
-  MessagePlugin.success(`已用底层原子创造新组件「${composeName.value.trim()}」，现已在左侧组件库可用！`)
+  await loadCustomComponents()
+  MessagePlugin.success(`已用底层原子创造新组件「${composeName.value.trim()}」并入库！`)
 }
 
 function addNestedCol(blk: ContractBlock) {
@@ -1690,12 +1698,10 @@ function insertCustomComponent(cc: CustomCompositeComponent) {
   }))
   blocks.value.push(...clones)
   selectedIdx.value = blocks.value.length - 1
+  if (typeof cc.id === 'number') {
+    request.post(`/doc-studio/components/${cc.id}/use`).catch(() => {})
+  }
   MessagePlugin.success(`已插入自定义组件「${cc.name}」`)
-}
-
-function removeCustomComponent(idx: number) {
-  customComponents.value.splice(idx, 1)
-  localStorage.setItem(CUSTOM_COMP_KEY, JSON.stringify(customComponents.value))
 }
 
 const legalSnippets = [

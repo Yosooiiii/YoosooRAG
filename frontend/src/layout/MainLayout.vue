@@ -45,6 +45,10 @@
             <template #icon><FileEditIcon /></template>
             可视化合同画板
           </t-menu-item>
+          <t-menu-item value="/component-studio">
+            <template #icon><CpuIcon /></template>
+            原子组件工坊
+          </t-menu-item>
           <t-menu-item value="/approvals">
             <template #icon><TaskCheckedIcon /></template>
             OA 审批中心
@@ -164,7 +168,7 @@
         </div>
       </t-header>
 
-      <t-content class="ys-content" :class="{ 'ys-content-flush': route.path === '/chat' || route.path === '/doc-studio' || route.path === '/oa/designer' || route.path === '/oa/form-designer' || route.path.startsWith('/contract-studio') }">
+      <t-content class="ys-content" :class="{ 'ys-content-flush': route.path === '/chat' || route.path === '/doc-studio' || route.path === '/oa/designer' || route.path === '/oa/form-designer' || route.path === '/component-studio' || route.path.startsWith('/contract-studio') }">
         <router-view />
       </t-content>
     </t-layout>
