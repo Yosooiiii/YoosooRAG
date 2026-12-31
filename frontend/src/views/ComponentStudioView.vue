@@ -127,8 +127,18 @@
           }"
         >
           <div class="comp-canvas-banner">
-            <span>{{ compMeta.icon }} <strong>{{ compMeta.name || '未命名自定义组件' }}</strong></span>
-            <t-tag size="small" variant="light" theme="default">保存后立即同步至「可视化合同画板」左侧组件库</t-tag>
+            <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0">
+              <span>{{ compMeta.icon }}</span>
+              <t-input
+                v-model="compMeta.name"
+                size="small"
+                borderless
+                placeholder="点击输入自定义组件名称"
+                style="max-width: 340px; font-weight: 700"
+                @change="isDirty = true"
+              />
+            </div>
+            <t-tag size="small" variant="light" theme="default">保存后同步至合同画板左侧组件库</t-tag>
           </div>
 
           <div v-if="blocks.length === 0" class="comp-empty-drop">
@@ -284,7 +294,7 @@
               <t-form-item label="表格标题（可选）"><t-input v-model="selectedBlock.title" size="small" /></t-form-item>
               <div class="comp-rows-head">
                 <span>表格行 ({{ selectedBlock.gridRows?.length || 0 }})</span>
-                <t-button size="small" variant="text" theme="primary" @click="selectedBlock.gridRows?.push([{ text: '单元格', colspan: 1, align: 'center' }, { text: '', colspan: 1, align: 'center' }])">+ 加行</t-button>
+                <t-button size="small" variant="text" theme="primary" @click="addGridTableRow(selectedBlock)">+ 加行</t-button>
               </div>
               <div v-for="(row, rIdx) in selectedBlock.gridRows || []" :key="rIdx" class="comp-card-sub">
                 <div class="comp-rows-head">
@@ -692,6 +702,17 @@ function removeBlock(idx: number) {
   if (selectedIdx.value >= blocks.value.length) selectedIdx.value = blocks.value.length - 1
 }
 
+function addGridTableRow(blk: any) {
+  pushUndo()
+  if (!blk.gridRows) blk.gridRows = []
+  const colCount = blk.gridRows.length > 0
+    ? blk.gridRows[0].reduce((sum: number, c: any) => sum + Math.max(1, Number(c.colspan) || 1), 0)
+    : 3
+  blk.gridRows.push(
+    Array.from({ length: colCount }, (_, i) => ({ text: i === 0 ? '新行' : '', colspan: 1, align: 'center' }))
+  )
+}
+
 function addCheckOption(blk: any) {
   if (!blk.checkOptions) blk.checkOptions = []
   blk.checkOptions.push({ label: `选项${blk.checkOptions.length + 1}`, checked: false })
@@ -895,15 +916,19 @@ onMounted(() => {
   loadAll()
   if (typeof ResizeObserver !== 'undefined') {
     wrapResizeObserver = new ResizeObserver((entries) => {
-      for (const e of entries) {
-        if (e.contentRect.width > 0) canvasWrapWidth.value = e.contentRect.width
-      }
+      requestAnimationFrame(() => {
+        for (const e of entries) {
+          if (e.contentRect.width > 0) canvasWrapWidth.value = e.contentRect.width
+        }
+      })
     })
     if (canvasWrapRef.value) wrapResizeObserver.observe(canvasWrapRef.value)
     cardResizeObserver = new ResizeObserver((entries) => {
-      for (const e of entries) {
-        if (e.contentRect.height > 0) cardNaturalHeight.value = Math.max(520, Math.ceil(e.contentRect.height))
-      }
+      requestAnimationFrame(() => {
+        for (const e of entries) {
+          if (e.contentRect.height > 0) cardNaturalHeight.value = Math.max(520, Math.ceil(e.contentRect.height))
+        }
+      })
     })
     if (canvasCardRef.value) cardResizeObserver.observe(canvasCardRef.value)
   }

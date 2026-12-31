@@ -66,11 +66,11 @@
     <div class="cs-body" :style="{ gridTemplateColumns: bodyGridCols }">
       <!-- 左侧：29 类原子/贸易/业务组件 + 条款库 + 大纲 -->
       <aside v-show="!immersivePreview && !leftCollapsed" class="cs-palette">
-        <t-tabs v-model="leftTab" size="medium">
-          <t-tab-panel value="blocks" label="组件" />
-          <t-tab-panel value="snippets" label="条款" />
-          <t-tab-panel value="outline" :label="`大纲(${blocks.length})`" />
-        </t-tabs>
+        <div class="cs-seg-tabs">
+          <button type="button" :class="{ active: leftTab === 'blocks' }" @click="leftTab = 'blocks'">组件</button>
+          <button type="button" :class="{ active: leftTab === 'snippets' }" @click="leftTab = 'snippets'">条款</button>
+          <button type="button" :class="{ active: leftTab === 'outline' }" @click="leftTab = 'outline'">大纲({{ blocks.length }})</button>
+        </div>
 
         <div v-if="leftTab === 'blocks'" class="cs-left-body">
           <div class="cs-group-label">原子排版组件（高自由度拆解）</div>
@@ -648,11 +648,11 @@
 
       <!-- 右侧属性 & 数据源 & 自定义字体面板 -->
       <aside v-show="!immersivePreview && !rightCollapsed" class="cs-inspector">
-        <t-tabs v-model="rightTab" size="medium">
-          <t-tab-panel value="block" label="属性" />
-          <t-tab-panel value="vars" :label="`变量(${variables.length})`" />
-          <t-tab-panel value="data" label="数据排版" />
-        </t-tabs>
+        <div class="cs-seg-tabs">
+          <button type="button" :class="{ active: rightTab === 'block' }" @click="rightTab = 'block'">属性</button>
+          <button type="button" :class="{ active: rightTab === 'vars' }" @click="rightTab = 'vars'">变量({{ variables.length }})</button>
+          <button type="button" :class="{ active: rightTab === 'data' }" @click="rightTab = 'data'">数据排版</button>
+        </div>
 
         <!-- Tab 1: 区块属性 + 独立块级样式/字体/调色 -->
         <div v-if="rightTab === 'block'" class="cs-inspector-body">
@@ -1132,11 +1132,13 @@
             </div>
             <div v-for="(ds, dIdx) in pageSettings.datasets" :key="ds.id" class="cs-ds-card">
               <div class="cs-rows-head" style="margin-bottom: 4px">
-                <t-tag size="small" variant="light" :theme="ds.type === 'API' ? 'warning' : 'primary'">{{ ds.type }}</t-tag>
-                <t-input v-model="ds.name" size="small" placeholder="数据集名称" style="flex: 1; margin: 0 4px" @change="markDirty" />
-                <span style="font-size: 10.5px; color: #64748b; white-space: nowrap">绑定 {{ countVarsByDataset(ds.id) }} 变量</span>
-                <t-button size="small" variant="text" theme="danger" @click="pageSettings.datasets.splice(dIdx, 1); markDirty()">×</t-button>
+                <div style="display: flex; align-items: center; gap: 6px">
+                  <t-tag size="small" variant="light" :theme="ds.type === 'API' ? 'warning' : 'primary'">{{ ds.type }}</t-tag>
+                  <span style="font-size: 11px; color: #475569">绑定 {{ countVarsByDataset(ds.id) }} 变量</span>
+                </div>
+                <t-button size="small" variant="text" theme="danger" @click="pageSettings.datasets.splice(dIdx, 1); markDirty()">删除</t-button>
               </div>
+              <t-input v-model="ds.name" size="small" placeholder="数据集名称" style="margin-bottom: 4px" @change="markDirty" />
               <template v-if="ds.type === 'API'">
                 <div class="cs-row-2" style="grid-template-columns: 70px 1fr; margin-bottom: 4px">
                   <t-select v-model="ds.method" size="small" @change="markDirty">
@@ -2277,9 +2279,23 @@ function createBlock(type: BlockType): ContractBlock {
   }
 }
 
+function syncVarsFromBlock(blk: ContractBlock) {
+  const jsonStr = JSON.stringify(blk)
+  const regex = /\{\{([a-zA-Z0-9_]+)\}\}/g
+  let m: RegExpExecArray | null
+  while ((m = regex.exec(jsonStr)) !== null) {
+    const key = m[1]
+    if (!variables.value.some((v) => v.key === key)) {
+      variables.value.push({ key, label: key, defaultValue: '', sourceType: 'MANUAL' })
+    }
+  }
+}
+
 function appendBlock(type: BlockType) {
   pushUndoSnapshot()
-  blocks.value.push(createBlock(type))
+  const blk = createBlock(type)
+  blocks.value.push(blk)
+  syncVarsFromBlock(blk)
   selectedIdx.value = blocks.value.length - 1
 }
 
@@ -2316,7 +2332,9 @@ function onBlockDrop(targetIdx: number) {
   dragOverIdx.value = -1
   if (dragPaletteType) {
     pushUndoSnapshot()
-    blocks.value.splice(targetIdx, 0, createBlock(dragPaletteType))
+    const blk = createBlock(dragPaletteType)
+    blocks.value.splice(targetIdx, 0, blk)
+    syncVarsFromBlock(blk)
     selectedIdx.value = targetIdx
     dragPaletteType = null
     return
@@ -3140,15 +3158,19 @@ onMounted(async () => {
   window.addEventListener('beforeunload', handleBeforeUnload)
   if (typeof ResizeObserver !== 'undefined') {
     canvasResizeObserver = new ResizeObserver((entries) => {
-      for (const e of entries) {
-        if (e.contentRect.width > 0) canvasAreaWidth.value = e.contentRect.width
-      }
+      requestAnimationFrame(() => {
+        for (const e of entries) {
+          if (e.contentRect.width > 0) canvasAreaWidth.value = e.contentRect.width
+        }
+      })
     })
     if (canvasAreaRef.value) canvasResizeObserver.observe(canvasAreaRef.value)
     paperResizeObserver = new ResizeObserver((entries) => {
-      for (const e of entries) {
-        if (e.contentRect.height > 0) paperNaturalHeight.value = Math.max(1120, Math.ceil(e.contentRect.height))
-      }
+      requestAnimationFrame(() => {
+        for (const e of entries) {
+          if (e.contentRect.height > 0) paperNaturalHeight.value = Math.max(1120, Math.ceil(e.contentRect.height))
+        }
+      })
     })
     if (paperRef.value) paperResizeObserver.observe(paperRef.value)
   }
@@ -3186,10 +3208,9 @@ onBeforeUnmount(() => {
 .cs-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 228px minmax(0, 1fr) 280px; overflow: hidden; }
 .cs-shell.is-immersive .cs-body { grid-template-columns: 1fr; }
 .cs-palette, .cs-inspector { background: #fff; padding: 8px 10px; overflow-y: auto; overflow-x: hidden; min-width: 0; box-sizing: border-box; }
-.cs-palette :deep(.el-tabs__item),
-.cs-inspector :deep(.el-tabs__item),
-.cs-palette :deep(.t-tabs__nav-item),
-.cs-inspector :deep(.t-tabs__nav-item) { padding: 0 10px !important; font-size: 13px; }
+.cs-seg-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; background: #f1f5f9; border-radius: 6px; padding: 3px; margin-bottom: 4px; }
+.cs-seg-tabs button { border: none; background: transparent; color: #475569; font-size: 12px; font-weight: 500; padding: 5px 2px; border-radius: 5px; cursor: pointer; white-space: nowrap; transition: all 0.15s; }
+.cs-seg-tabs button.active { background: #ffffff; color: #0052d9; font-weight: 700; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
 .cs-palette { border-right: 1px solid #cbd5e1; }
 .cs-inspector { border-left: 1px solid #cbd5e1; }
 .cs-left-body, .cs-inspector-body { padding-top: 10px; }

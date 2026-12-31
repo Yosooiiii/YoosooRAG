@@ -24,6 +24,7 @@
         <div class="cm-toolbar-left">
           <t-input v-model="keyword" placeholder="搜索模板名称 / 编码 / 说明..." style="width: 260px" clearable />
           <t-select v-model="category" clearable placeholder="全部分类" style="width: 150px">
+            <t-option value="" label="全部分类" />
             <t-option value="PURCHASE" label="大宗贸易 / 采购" />
             <t-option value="TECH_DEV" label="技术开发" />
             <t-option value="SERVICE" label="专业服务" />
@@ -205,8 +206,8 @@ async function copyText(text: string, msg: string) {
 }
 
 function copyEmbedCode(id: number) {
-  const code = `<iframe src="${window.location.origin}/contract-view/${id}?orderId=1" width="100%" height="960" frameborder="0"></iframe>`
-  copyText(code, '已复制业务系统 iframe 嵌入代码')
+  const code = `<iframe src="${window.location.origin}/contract-view/${id}?orderId=1&embed=1" width="100%" height="960" frameborder="0"></iframe>`
+  copyText(code, '已复制纯净 iframe 嵌入代码（已带 embed=1 隐藏顶部导航）')
 }
 
 function openBizPreviewDialog(tpl: ContractTemplate) {
@@ -273,9 +274,9 @@ onMounted(loadAll)
 .cm-id-pill { margin-left: auto; font-size: 11px; font-family: monospace; background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 999px; }
 .cm-card-title { margin: 8px 0 4px; font-size: 16px; color: #0f172a; }
 .cm-card-desc { margin: 0; font-size: 12.5px; color: #64748b; line-height: 1.5; min-height: 36px; }
-.cm-ref-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 7px 10px; font-size: 12px; }
-.cm-ref-label { color: #475569; font-weight: 600; }
-.cm-ref-url { font-size: 11.5px; color: #0052d9; word-break: break-all; flex: 1; }
+.cm-ref-box { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 7px 10px; font-size: 12px; }
+.cm-ref-label { color: #475569; font-weight: 600; white-space: nowrap; flex-shrink: 0; }
+.cm-ref-url { font-size: 11.5px; color: #0052d9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .cm-card-meta { display: flex; gap: 14px; font-size: 12px; color: #64748b; flex-wrap: wrap; }
 .cm-card-actions { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid #f1f5f9; }
 @media (max-width: 960px) { .cm-grid, .cm-kpi-strip { grid-template-columns: 1fr; } }

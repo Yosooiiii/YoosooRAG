@@ -1,6 +1,6 @@
 <template>
-  <div class="cv-shell">
-    <header class="cv-bar no-print">
+  <div class="cv-shell" :class="{ 'is-embed': isEmbed }">
+    <header v-if="!isEmbed" class="cv-bar no-print">
       <div class="cv-bar-left">
         <t-button size="small" variant="outline" @click="router.push('/contracts')">← 返回模板管理</t-button>
         <strong class="cv-title">{{ tpl?.name || '合同在线渲染视图' }}</strong>
@@ -21,6 +21,11 @@
         </t-button>
       </div>
     </header>
+
+    <div v-else class="cv-embed-float no-print">
+      <t-button size="small" variant="outline" @click="printNow">打印</t-button>
+      <t-button size="small" theme="primary" :loading="exportingPdf" @click="downloadPdfNow">下载 PDF</t-button>
+    </div>
 
     <main class="cv-stage">
       <t-loading v-if="loading" text="正在按模板与业务参数实时渲染合同..." />
@@ -226,7 +231,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { PrintIcon } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
@@ -235,6 +240,7 @@ import { exportPaperToPdf } from '@/utils/pdfExporter'
 
 const route = useRoute()
 const router = useRouter()
+const isEmbed = computed(() => route.query.embed === '1' || route.query.embed === 'true')
 const loading = ref(true)
 const exportingPdf = ref(false)
 const cvPaperRef = ref<HTMLElement | null>(null)
@@ -342,6 +348,9 @@ onMounted(async () => {
 
 <style scoped>
 .cv-shell { min-height: 100vh; background: #e2e8f0; display: flex; flex-direction: column; }
+.cv-shell.is-embed { background: #ffffff; }
+.cv-shell.is-embed .cv-stage { padding: 12px; }
+.cv-embed-float { position: fixed; top: 10px; right: 14px; z-index: 50; display: flex; gap: 6px; background: rgba(255, 255, 255, 0.92); padding: 4px 6px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); }
 .cv-bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 20px; background: #fff; border-bottom: 1px solid #cbd5e1; }
 .cv-bar-left, .cv-bar-right { display: flex; align-items: center; gap: 10px; }
 .cv-title { font-size: 15px; color: #000000; }
