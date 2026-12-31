@@ -214,8 +214,13 @@
             <p v-else-if="blk.type === 'paragraph'" style="margin: 4px 0; white-space: pre-wrap">{{ blk.content }}</p>
             <div v-else-if="blk.type === 'checkbox_group'">
               <strong>{{ blk.title }}</strong>
-              <div style="display: flex; gap: 14px; margin-top: 4px">
-                <span v-for="(o, oi) in blk.checkOptions || []" :key="oi">{{ o.checked ? '☑' : '☐' }} {{ o.label }}</span>
+              <div style="display: flex; flex-wrap: wrap; gap: 14px; margin-top: 4px">
+                <span
+                  v-for="(o, oi) in blk.checkOptions || []"
+                  :key="oi"
+                  style="cursor: pointer; user-select: none"
+                  @click.stop="o.checked = !o.checked; isDirty = true"
+                >{{ o.checked ? '☑' : '☐' }} {{ o.label }}</span>
               </div>
             </div>
             <hr v-else-if="blk.type === 'divider'" style="border: none; border-top: 1px solid #94a3b8" />
@@ -337,8 +342,23 @@
             </template>
 
             <template v-else-if="selectedBlock.type === 'checkbox_group'">
-              <t-form-item label="标题"><t-input v-model="selectedBlock.title" size="small" /></t-form-item>
-              <t-button size="small" variant="outline" block @click="selectedBlock.checkOptions?.push({ label: '新选项', checked: false })">+ 添加勾选项</t-button>
+              <t-form-item label="标题"><t-input v-model="selectedBlock.title" size="small" @change="isDirty = true" /></t-form-item>
+              <div class="comp-rows-head">
+                <span>勾选项列表 ({{ selectedBlock.checkOptions?.length || 0 }})</span>
+                <t-button
+                  size="small"
+                  variant="text"
+                  theme="primary"
+                  @click="if (!selectedBlock.checkOptions) selectedBlock.checkOptions = []; selectedBlock.checkOptions.push({ label: `选项${selectedBlock.checkOptions.length + 1}`, checked: false }); isDirty = true"
+                >+ 添加选项</t-button>
+              </div>
+              <div v-for="(opt, oIdx) in selectedBlock.checkOptions || []" :key="oIdx" class="comp-card-sub">
+                <t-input v-model="opt.label" size="small" placeholder="输入选项名称（支持 {{变量}}）" @change="isDirty = true" />
+                <div class="comp-rows-head" style="margin-top: 6px; margin-bottom: 0">
+                  <t-checkbox v-model="opt.checked" @change="isDirty = true">默认勾选</t-checkbox>
+                  <t-button size="small" variant="text" theme="danger" @click="selectedBlock.checkOptions?.splice(oIdx, 1); isDirty = true">删除</t-button>
+                </div>
+              </div>
             </template>
 
             <template v-else-if="selectedBlock.type === 'spacer'">
