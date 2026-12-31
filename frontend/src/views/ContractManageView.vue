@@ -37,9 +37,9 @@
         </div>
 
         <div class="cm-toolbar-right">
-          <t-button theme="primary" @click="router.push('/contract-studio')">
+          <t-button theme="primary" @click="router.push('/contract-studio?new=1')">
             <template #icon><AddIcon /></template>
-            打开设计器新建模板
+            新建空白合同模板
           </t-button>
         </div>
       </div>

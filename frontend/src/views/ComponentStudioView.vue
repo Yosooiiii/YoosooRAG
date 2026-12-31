@@ -27,8 +27,10 @@
           新建
         </t-button>
         <t-button v-if="compMeta.id" size="small" variant="text" @click="cloneCurrent">克隆</t-button>
-        <t-button size="small" variant="text" :disabled="undoStack.length === 0" title="撤销" @click="undo">↶</t-button>
-        <t-button size="small" variant="text" :disabled="redoStack.length === 0" title="重做" @click="redo">↷</t-button>
+        <t-button size="small" variant="text" :disabled="undoStack.length === 0" title="撤销 (Ctrl+Z)" @click="undo">↶</t-button>
+        <t-button size="small" variant="text" :disabled="redoStack.length === 0" title="重做 (Ctrl+Y)" @click="redo">↷</t-button>
+        <t-button size="small" variant="text" title="导出组件 JSON" @click="exportCompJson">导出JSON</t-button>
+        <t-button size="small" variant="text" title="导入组件 JSON" @click="compJsonInputRef?.click()">导入JSON</t-button>
       </div>
 
       <div class="comp-topbar-right">
@@ -136,10 +138,11 @@
             v-for="(blk, idx) in blocks"
             :key="blk.id"
             class="comp-blk-wrap"
-            :class="{ 'is-selected': selectedIdx === idx }"
+            :class="{ 'is-selected': selectedIdx === idx, 'is-drag-over': dragOverIdx === idx }"
             draggable="true"
             @dragstart="onBlockDragStart(idx)"
-            @dragover.prevent
+            @dragover.prevent="dragOverIdx = idx"
+            @dragleave="dragOverIdx === idx && (dragOverIdx = -1)"
             @drop.stop="onBlockDrop(idx)"
             @click="selectedIdx = idx"
           >
@@ -235,6 +238,10 @@
       <!-- 右侧：原子精细属性配置 -->
       <aside v-show="!rightCollapsed" class="comp-right">
         <div class="comp-panel-title">原子结构与排版属性</div>
+        <div v-if="detectedVars.length > 0" class="comp-vars-strip">
+          <span class="comp-vars-label">组件内含变量 ({{ detectedVars.length }})：</span>
+          <code v-for="v in detectedVars" :key="v" class="comp-var-tag">&#123;&#123;{{ v }}&#125;&#125;</code>
+        </div>
         <template v-if="selectedBlock">
           <t-form label-align="top" size="small">
             <template v-if="selectedBlock.type === 'row_container'">
@@ -349,7 +356,7 @@
                   size="small"
                   variant="text"
                   theme="primary"
-                  @click="if (!selectedBlock.checkOptions) selectedBlock.checkOptions = []; selectedBlock.checkOptions.push({ label: `选项${selectedBlock.checkOptions.length + 1}`, checked: false }); isDirty = true"
+                  @click="addCheckOption(selectedBlock)"
                 >+ 添加选项</t-button>
               </div>
               <div v-for="(opt, oIdx) in selectedBlock.checkOptions || []" :key="oIdx" class="comp-card-sub">
@@ -377,6 +384,17 @@
         <div v-else class="comp-empty-tip">点击中间画布任意原子元素即可编辑结构</div>
       </aside>
     </div>
+
+    <footer class="comp-statusbar">
+      <span>当前组件：<strong>{{ compMeta.name }}</strong></span>
+      <span>底层原子：<strong>{{ blocks.length }}</strong></span>
+      <span>识别变量：<strong>{{ detectedVars.length }}</strong></span>
+      <span>快捷键：Ctrl+S 保存 · Ctrl+D 复制 · Ctrl+Z 撤销 · Delete 删除</span>
+      <span v-if="isDirty" class="comp-dirty-dot">● 未保存修改</span>
+      <span v-else class="comp-saved-dot">✓ 已同步</span>
+    </footer>
+
+    <input ref="compJsonInputRef" type="file" accept=".json" style="display: none" @change="onImportCompJson" />
 
     <!-- 组件库统一管理弹窗 -->
     <t-dialog v-model:visible="manageVisible" header="自定义组件库管理" width="840px" :footer="false">
@@ -418,7 +436,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { AddIcon, SaveIcon } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
@@ -435,6 +453,7 @@ interface ContractComponentRecord {
   usageCount?: number
 }
 
+const route = useRoute()
 const router = useRouter()
 
 const atomPalette = [
@@ -462,6 +481,8 @@ const libSearch = ref('')
 const libCat = ref('')
 const leftCollapsed = ref(false)
 const rightCollapsed = ref(false)
+const dragOverIdx = ref(-1)
+const compJsonInputRef = ref<HTMLInputElement | null>(null)
 const canvasZoom = ref<'auto' | number>('auto')
 const canvasWrapRef = ref<HTMLElement | null>(null)
 const canvasCardRef = ref<HTMLElement | null>(null)
@@ -497,6 +518,15 @@ let dragBlkIdx: number | null = null
 const selectedBlock = computed(() =>
   selectedIdx.value >= 0 && selectedIdx.value < blocks.value.length ? blocks.value[selectedIdx.value] : null
 )
+
+const detectedVars = computed(() => {
+  const raw = JSON.stringify(blocks.value)
+  const set = new Set<string>()
+  const re = /\{\{([a-zA-Z0-9_]+)\}\}/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(raw)) !== null) set.add(m[1])
+  return Array.from(set)
+})
 
 const filteredComponents = computed(() =>
   components.value.filter((c) => {
@@ -602,10 +632,12 @@ function onBlockDragStart(idx: number) {
 }
 
 function onCanvasDrop() {
+  dragOverIdx.value = -1
   if (dragAtomType) { appendAtom(dragAtomType); dragAtomType = null }
 }
 
 function onBlockDrop(targetIdx: number) {
+  dragOverIdx.value = -1
   if (dragAtomType) {
     pushUndo()
     blocks.value.splice(targetIdx, 0, buildAtom(dragAtomType))
@@ -645,6 +677,12 @@ function removeBlock(idx: number) {
   if (selectedIdx.value >= blocks.value.length) selectedIdx.value = blocks.value.length - 1
 }
 
+function addCheckOption(blk: any) {
+  if (!blk.checkOptions) blk.checkOptions = []
+  blk.checkOptions.push({ label: `选项${blk.checkOptions.length + 1}`, checked: false })
+  isDirty.value = true
+}
+
 function addNestedCol(blk: any) {
   pushUndo()
   if (!blk.nestedCols) blk.nestedCols = []
@@ -681,21 +719,63 @@ function createBlankComponent() {
   selectedCompId.value = undefined
   compMeta.id = null
   compMeta.componentCode = ''
-  compMeta.name = '新建自定义组件'
+  compMeta.name = '未命名自定义组件'
   compMeta.category = 'CUSTOM'
   compMeta.icon = '🧩'
   compMeta.description = ''
-  blocks.value = [buildAtom('row_container')]
-  selectedIdx.value = 0
-  isDirty.value = true
+  blocks.value = []
+  selectedIdx.value = -1
+  undoStack.value = []
+  redoStack.value = []
+  isDirty.value = false
+}
+
+function exportCompJson() {
+  const payload = JSON.stringify({ meta: compMeta, blocks: blocks.value }, null, 2)
+  const blob = new Blob([payload], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${compMeta.name || 'component'}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+async function onImportCompJson(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    const parsed = JSON.parse(await file.text())
+    if (Array.isArray(parsed.blocks)) {
+      pushUndo()
+      blocks.value = parsed.blocks
+      if (parsed.meta?.name) compMeta.name = parsed.meta.name
+      if (parsed.meta?.category) compMeta.category = parsed.meta.category
+      selectedIdx.value = blocks.value.length > 0 ? 0 : -1
+      MessagePlugin.success('已导入组件 JSON')
+    }
+  } catch {
+    MessagePlugin.error('JSON 格式无效')
+  } finally {
+    input.value = ''
+  }
 }
 
 async function loadAll() {
   const { data } = await request.get<ApiResult<ContractComponentRecord[]>>('/doc-studio/components')
   components.value = data.data || []
-  if (components.value.length > 0 && !compMeta.id) {
-    selectedCompId.value = components.value[0].id
-    applyComponent(components.value[0])
+  const qId = Number(route.query.id)
+  if (!Number.isNaN(qId) && qId > 0) {
+    const target = components.value.find((c) => c.id === qId)
+    if (target) {
+      selectedCompId.value = target.id
+      applyComponent(target)
+      return
+    }
+  }
+  if (!compMeta.id && blocks.value.length === 0) {
+    createBlankComponent()
   }
 }
 
@@ -749,7 +829,37 @@ async function deleteById(id: number) {
   await loadAll()
 }
 
+function handleKeydown(e: KeyboardEvent) {
+  const tag = (e.target as HTMLElement | null)?.tagName
+  const isEditingInput = tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveComponent(); return }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isEditingInput) { e.preventDefault(); undo(); return }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !isEditingInput) { e.preventDefault(); redo(); return }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !isEditingInput && selectedIdx.value >= 0) {
+    e.preventDefault(); duplicateBlock(selectedIdx.value); return
+  }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !isEditingInput && selectedIdx.value >= 0) {
+    e.preventDefault(); removeBlock(selectedIdx.value)
+  }
+}
+
+function handleBeforeUnload(e: BeforeUnloadEvent) {
+  if (isDirty.value && blocks.value.length > 0) {
+    e.preventDefault()
+    e.returnValue = ''
+  }
+}
+
+onBeforeRouteLeave(() => {
+  if (isDirty.value && blocks.value.length > 0) {
+    return window.confirm('当前自定义组件有未保存的修改，确定要离开吗？')
+  }
+  return true
+})
+
 onMounted(() => {
+  window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('beforeunload', handleBeforeUnload)
   loadAll()
   if (typeof ResizeObserver !== 'undefined') {
     wrapResizeObserver = new ResizeObserver((entries) => {
@@ -768,6 +878,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('beforeunload', handleBeforeUnload)
   wrapResizeObserver?.disconnect()
   cardResizeObserver?.disconnect()
 })
@@ -798,6 +910,13 @@ onBeforeUnmount(() => {
 .comp-blk-wrap { padding: 8px 10px; margin-bottom: 10px; border: 1px solid transparent; border-radius: 6px; transition: all 0.15s; color: #000000; }
 .comp-blk-wrap:hover { border-color: #93c5fd; background: rgba(239, 246, 255, 0.35); }
 .comp-blk-wrap.is-selected { border-color: #0052d9; background: rgba(239, 246, 255, 0.55); }
+.comp-blk-wrap.is-drag-over { border-top: 3px solid #0052d9 !important; }
+.comp-vars-strip { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 8px; margin-bottom: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11px; }
+.comp-vars-label { color: #475569; font-weight: 600; }
+.comp-var-tag { background: #eff6ff; color: #000000; padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+.comp-statusbar { display: flex; align-items: center; gap: 16px; padding: 5px 14px; background: #0f172a; color: #cbd5e1; font-size: 11.5px; flex-shrink: 0; white-space: nowrap; overflow: hidden; }
+.comp-dirty-dot { color: #fbbf24; margin-left: auto; }
+.comp-saved-dot { color: #4ade80; margin-left: auto; }
 .comp-blk-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-family: system-ui, sans-serif; }
 .comp-blk-tags { display: flex; gap: 6px; }
 .comp-tag { font-size: 11px; background: #f1f5f9; color: #000000; padding: 1px 6px; border-radius: 4px; }

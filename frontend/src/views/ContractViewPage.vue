@@ -31,8 +31,10 @@
           lineHeight: pageSettings.lineHeight || 1.75
         }"
       >
+        <component :is="'style'" v-if="pageSettings.globalCustomCss">{{ pageSettings.globalCustomCss }}</component>
         <template v-for="blk in blocks" :key="blk.id">
           <div
+            v-if="evaluateShowWhen(blk.style?.showWhen)"
             class="cv-blk"
             :class="{ 'is-keep': blk.style?.keepTogether !== false, 'is-break-before': Boolean(blk.style?.pageBreakBefore) }"
             :style="blkInlineStyle(blk)"
@@ -224,6 +226,7 @@ import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { PrintIcon } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
+import { parseCustomCssString, resolveVariableMap, type ContractVariable } from '@/utils/contractEngine'
 
 const route = useRoute()
 const router = useRouter()
@@ -242,12 +245,38 @@ function renderText(raw?: string): string {
   return out
 }
 
+function evaluateShowWhen(expr?: string): boolean {
+  if (!expr || !expr.trim()) return true
+  const m = expr.trim().match(/^([a-zA-Z0-9_]+)\s*(>=|<=|>|<|==|!=)\s*(.+)$/)
+  if (!m) return true
+  const [, key, op, rawTarget] = m
+  const rawActual = (varsMap.value[key] ?? '').replace(/[,¥￥\s]/g, '')
+  const cleanTarget = rawTarget.trim().replace(/^['"]|['"]$/g, '')
+  const numA = Number(rawActual)
+  const numB = Number(cleanTarget)
+  if (!Number.isNaN(numA) && !Number.isNaN(numB)) {
+    if (op === '>') return numA > numB
+    if (op === '>=') return numA >= numB
+    if (op === '<') return numA < numB
+    if (op === '<=') return numA <= numB
+    if (op === '==') return numA === numB
+    if (op === '!=') return numA !== numB
+  }
+  if (op === '==') return rawActual === cleanTarget
+  if (op === '!=') return rawActual !== cleanTarget
+  return true
+}
+
 function blkInlineStyle(blk: any) {
   const s = blk.style || {}
   return {
+    fontFamily: s.fontFamily || undefined,
     textAlign: s.textAlign || undefined,
+    color: s.color || undefined,
+    backgroundColor: s.backgroundColor && s.backgroundColor !== '#ffffff' ? s.backgroundColor : undefined,
     marginTop: s.marginTop ? `${s.marginTop}px` : undefined,
-    marginBottom: s.marginBottom !== undefined ? `${s.marginBottom}px` : undefined
+    marginBottom: s.marginBottom !== undefined ? `${s.marginBottom}px` : undefined,
+    ...parseCustomCssString(s.customCss)
   }
 }
 
@@ -267,9 +296,24 @@ onMounted(async () => {
       { params }
     )
     tpl.value = data.data?.template || null
-    varsMap.value = data.data?.resolvedVariables || {}
+    const baseVars = data.data?.resolvedVariables || {}
     if (tpl.value?.blocksJson) blocks.value = JSON.parse(tpl.value.blocksJson)
     if (tpl.value?.pageSettingsJson) pageSettings.value = JSON.parse(tpl.value.pageSettingsJson)
+    // 支持 FORMULA 公式变量求值
+    let varDefs: ContractVariable[] = []
+    try {
+      if (tpl.value?.variablesJson) varDefs = JSON.parse(tpl.value.variablesJson)
+    } catch { /* ignore */ }
+    const mergedDefs: ContractVariable[] = varDefs.map((vd) => ({
+      ...vd,
+      defaultValue: baseVars[vd.key] ?? vd.defaultValue ?? ''
+    }))
+    for (const [k, v] of Object.entries(baseVars)) {
+      if (!mergedDefs.some((d) => d.key === k)) {
+        mergedDefs.push({ key: k, label: k, defaultValue: v, sourceType: 'MANUAL' })
+      }
+    }
+    varsMap.value = { ...baseVars, ...resolveVariableMap(mergedDefs) }
   } finally {
     loading.value = false
   }

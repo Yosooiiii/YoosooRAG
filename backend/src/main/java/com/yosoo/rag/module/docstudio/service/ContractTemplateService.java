@@ -448,10 +448,17 @@ public class ContractTemplateService {
         }
 
         String lower = sql.toLowerCase(Locale.ROOT);
+        if (lower.matches(".*\\b(password|password_hash|secret|api_key|access_token|pg_shadow|pg_authid)\\b.*")) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "安全拦截：禁止查询敏感凭证或系统权限字段");
+        }
         boolean mentionsAllowedTable = ALLOWED_TABLES.stream().anyMatch(lower::contains);
         if (!mentionsAllowedTable) {
             throw new BusinessException(ErrorCode.BAD_REQUEST,
                     "安全拦截：仅允许查询白名单业务表 " + ALLOWED_TABLES);
+        }
+        // 自动兜底 LIMIT 100 防止大表全表扫描拖垮内存
+        if (!lower.contains(" limit ")) {
+            sql = sql + " LIMIT 100";
         }
 
         long t0 = System.currentTimeMillis();
@@ -510,8 +517,9 @@ public class ContractTemplateService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "安全拦截：仅支持 HTTP / HTTPS 协议接口");
         }
         String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
-        if (host.isEmpty() || host.equals("169.254.169.254") || host.equals("metadata.google.internal")) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "安全拦截：禁止访问受限元数据地址");
+        if (host.isEmpty() || host.startsWith("169.254.") || "0.0.0.0".equals(host)
+                || host.endsWith(".internal") || host.startsWith("fe80")) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "安全拦截：禁止访问云元数据或链路本地保留地址");
         }
 
         HttpMethod httpMethod = "POST".equalsIgnoreCase(method) ? HttpMethod.POST : HttpMethod.GET;

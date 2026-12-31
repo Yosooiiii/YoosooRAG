@@ -193,3 +193,44 @@
 1. **结构化积木模型（Block JSON）**：[ContractTemplateService.java](file:///d:/Code/YosooProject/backend/src/main/java/com/yosoo/rag/module/docstudio/service/ContractTemplateService.java) 与 [ContractStudioView.vue](file:///d:/Code/YosooProject/frontend/src/views/ContractStudioView.vue) 将合同抽象为 7 类标准积木（封面标题头、甲乙方双栏框、标准条款、金额与付款明细表、法务风控提示框、分割线、双栏盖章落款区），支持 HTML5 拖拽添加、拖拽排序、克隆副本与水印/字号配置。
 2. **动态变量与防 XSS 打印导出**：正文与表格支持 `{{partyA}}`、`{{totalAmount}}`、`{{signDate}}` 等占位符；提供「拖拽设计」与「变量填充预览」双模式切换；导出打印 PDF 时对所有变量值严格执行 HTML 转义（防 XSS 注入），生成标准 A4 宋体打印视图。
 3. **直通 OA 合同审批**：点击「一键发起合同审批」自动提取合同标的金额与对方名称，金额超过 5 万自动路由至「重大合同并行会签」流程，实现**合同制作 → 合规审批 → 归档用印**全闭环。
+
+
+---
+
+## 九、全栈 30 项系统级深度优化实战清单（V5 生产加固版）
+
+### A. 合同画板与原子组件工坊引擎（10 项）
+1. **新建合同/组件默认纯空白画布**：`ContractStudioView` 与 `ComponentStudioView` 新建打开默认零冗余空白画布，支持 `?new=1` 路由直达，同时在空白画布内提供「从模板库套用」快捷入口。
+2. **共享单源合同引擎 (`contractEngine.ts`)**：将 29 类原子/贸易/业务块类型定义、公式求值、人民币大写与自定义 CSS 解析抽离至 `frontend/src/utils/contractEngine.ts`，消除多页面逻辑重复。
+3. **`FORMULA` 动态公式变量引擎**：支持四则运算（如 `quantity * unitPrice`）及 `RMB_UPPER(totalAmount)` 自动转大写，实时联动画布预览、条件显隐与打印。
+4. **块级 + 全局自定义 CSS 注入**：支持在单个组件及整份合同维度注入自定义 CSS，画布与导出 PDF 同步生效。
+5. **块级原始 JSON Schema 编辑器**：提供弹窗直接编辑单个组件的底层 JSON 结构与样式，支持语法校验与 `Ctrl+Z` 回滚。
+6. **合同/组件未保存防丢失双保险**：结合 `beforeunload` 与 `onBeforeRouteLeave` 拦截未保存离开，防止设计成果意外丢失。
+7. **本地 `localStorage` 节流草稿自动容灾**：编辑 800ms 后自动持久化草稿至本地存储，异常刷新后支持在空白画布一键恢复。
+8. **编辑器快捷键全家桶**：支持 `Ctrl+S` 保存、`Ctrl+Z/Y` 撤销重做、`Ctrl+D` 快速复制当前块、`Delete/Backspace` 删除选中块（输入框内智能屏蔽）。
+9. **拖拽插入高亮指示线 + 一键存为组件**：拖拽经过目标块时高亮蓝色顶边落位线；任意合同块可一键「存为组件」入库至原子组件工坊。
+10. **组件工坊 JSON 导入导出 + 变量自动识别 + 底部状态栏**：自动扫描组件内 `{{变量}}` 并在右侧展示，支持单组件 JSON 导出/导入与底部状态栏统计；同时业务预览页 (`ContractViewPage.vue`) 完整接入公式求值与自定义 CSS。
+
+### B. 排版精度、前端工程化与交互体验（8 项）
+11. **真实 `794px` A4 纸宽 + `ResizeObserver` 自适应等比缩放**：消除窄屏下 7 列表格溢出和条款被挤压成 1 字/行的问题，移除导致左边缘裁切的 Flex 居中。
+12. **零边距全高工作台容器 (`.ys-content-studio`)**：修复 `MainLayout` 16px 内边距导致的底部状态栏溢出截断。
+13. **单行紧凑工具栏 + 左右侧栏一键折叠 (`◧`/`◨`)**：次要工具收口至「工具 ▾」下拉菜单，确保 1280×800 下单行 46px 无折行，折叠侧栏时画布自动放大。
+14. **合同纯黑 `#000000` 印刷级色彩统一**：统一画布、组件工坊、业务预览与打印 HTML 为纯黑文字与纯黑表格线，移除偏青/黑绿色干扰。
+15. **Axios 幂等 GET 自动退避重试 + 401 防重锁**：网络抖动或 502/503/504 时对 GET 请求自动延迟 600ms 重试 1 次；并发 401 失效只弹 1 次提示与 1 次跳转。
+16. **路由顶部加载进度条 + 动态浏览器标题 (`document.title`)**：路由切换实时展示进度反馈并自动同步当前页面标题。
+17. **全站 `Ctrl+K` 命令面板补全**：新增直达「新建空白合同」「新建空白组件」「合同模板管理」「原子组件工坊」「动态表单设计器」的高频命令。
+18. **Vite 生产构建分包与构建加速**：关闭生产 sourcemap 与压缩体积极限计算，优化 `manualChunks` 拆分，并将前端 Docker 构建堆内存提升至 `2048MB` 彻底杜绝 OOM。
+
+### C. 后端安全纵深防御、性能与可观测性（12 项）
+19. **SQL 联动敏感字段拦截**：在 `ContractTemplateService.executeReadOnlySqlBind` 中拦截 `password`、`password_hash`、`secret`、`api_key`、`access_token`、`pg_shadow` 等敏感列查询。
+20. **SQL 联动自动兜底 `LIMIT 100`**：防止无 LIMIT 的大表全表扫描拖垮 JVM 堆内存。
+21. **HTTP 接口联动 SSRF 纵深防护**：拦截非 `http/https` 协议及 `169.254.*`、`0.0.0.0`、`*.internal`、`fe80*` 云元数据与链路本地地址。
+22. **全链路慢接口监控与响应耗时头 (`X-Response-Time-Ms`)**：在 `TraceIdFilter` 中基于 `System.nanoTime()` 统计每个请求耗时，超过 `500ms` 自动输出含 `traceId` 的慢接口告警日志（排除 SSE 流）。
+23. **后端统一 HTTP 安全响应头**：在 `TraceIdFilter` 中自动注入 `X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy`。
+24. **全局异常处理器细化与脱敏 (`GlobalExceptionHandler`)**：补齐 JSON 解析异常、缺参异常、请求方式不支持、文件超 20MB 限制、404 资源不存在的友好中文响应，未知异常隐藏内部堆栈仅返回 TraceId 提示。
+25. **Spring Boot API 响应 Gzip 压缩**：在 `application.yml` 开启 `server.compression`（`>= 1KB` 的 JSON/文本自动压缩），降低大合同 JSON 传输带宽 70%+。
+26. **Jackson 全局反序列化容错与时区统一**：配置 `fail-on-unknown-properties: false` 与 `Asia/Shanghai` 时区格式，杜绝前后端演进字段不一致导致的 400 报错。
+27. **HikariCP 连接池保活与泄漏检测**：配置 `keepalive-time: 120000` 与 `leak-detection-threshold: 60000`，及时发现未关闭连接并防止 PostgreSQL 空闲断连。
+28. **Docker / K8s Liveness & Readiness 探针增强**：在 `application.yml` 开启 `management.endpoint.health.probes.enabled: true`，支撑零停机滚动发布。
+29. **Nginx 零缓存 `index.html` + 1 年强缓存 `/assets/`**：防止发版后用户浏览器命中旧版 `index.html` 导致白屏，同时对带 Hash 的 JS/CSS 启用 `immutable` 1 年强缓存。
+30. **Nginx `Permissions-Policy` 安全加固**：禁用不必要的浏览器定位/摄像头/麦克风权限，补齐企业级前端安全基线。

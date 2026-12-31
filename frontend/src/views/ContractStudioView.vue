@@ -237,7 +237,12 @@
           </div>
 
           <div v-if="blocks.length === 0" class="cs-empty-paper">
-            将左侧任意原子组件或合同积木拖拽到这张 A4 纸上，自由拼装您的合同模板
+            <div style="font-size: 14px; font-weight: 600; color: #000000; margin-bottom: 8px">当前为空白合同画布</div>
+            <div style="margin-bottom: 14px">从左侧点击或拖拽任意原子组件、自定义组件或业务积木到这里自由搭建</div>
+            <div style="display: flex; justify-content: center; gap: 10px; flex-wrap: wrap">
+              <t-button size="small" variant="outline" @click="libraryVisible = true">📋 从模板库套用已有范本</t-button>
+              <t-button v-if="hasLocalDraft" size="small" theme="primary" variant="outline" @click="restoreLocalDraft">♻ 恢复上次未保存草稿</t-button>
+            </div>
           </div>
 
           <template v-for="(blk, idx) in blocks" :key="blk.id">
@@ -250,6 +255,7 @@
                   'is-selected': viewMode === 'design' && !immersivePreview && selectedIdx === idx,
                   'is-design': viewMode === 'design' && !immersivePreview,
                   'is-locked': blk.locked,
+                  'is-drag-over': dragOverIdx === idx,
                   'is-keep-together': blk.style?.keepTogether !== false,
                   'is-page-break-before': Boolean(blk.style?.pageBreakBefore),
                   'is-straddling': straddlingBlockIds.has(blk.id)
@@ -260,7 +266,8 @@
               :style="blockInlineStyle(blk)"
               :draggable="viewMode === 'design' && !immersivePreview && !blk.locked"
               @dragstart="onBlockDragStart(idx)"
-              @dragover.prevent
+              @dragover.prevent="dragOverIdx = idx"
+              @dragleave="dragOverIdx === idx && (dragOverIdx = -1)"
               @drop.stop="onBlockDrop(idx)"
               @click="viewMode === 'design' && !immersivePreview && (selectedIdx = idx)"
               @dblclick="onBlockDblClick(idx)"
@@ -274,6 +281,7 @@
                   <span v-if="blk.style?.showWhen" class="cs-cond-badge">条件: {{ blk.style.showWhen }}</span>
                 </div>
                 <div class="cs-block-btns">
+                  <button type="button" title="将此块一键保存为可复用自定义组件" @click="saveBlockAsComponent(blk)">存为组件</button>
                   <button type="button" :title="blk.locked ? '解锁' : '法务锁定防误改'" @click="blk.locked = !blk.locked; markDirty()">{{ blk.locked ? '🔓' : '🔒' }}</button>
                   <button type="button" :disabled="idx === 0 || blk.locked" @click="moveBlock(idx, -1)">↑</button>
                   <button type="button" :disabled="idx === blocks.length - 1 || blk.locked" @click="moveBlock(idx, 1)">↓</button>
@@ -1405,8 +1413,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { AddIcon, PrintIcon, SaveIcon } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
@@ -1690,6 +1698,9 @@ const viewMode = ref<'design' | 'preview'>('design')
 const immersivePreview = ref(false)
 const leftCollapsed = ref(false)
 const rightCollapsed = ref(false)
+const dragOverIdx = ref(-1)
+const DRAFT_KEY = 'yosoo_contract_studio_draft_v1'
+const hasLocalDraft = ref(Boolean(localStorage.getItem(DRAFT_KEY)))
 const leftTab = ref<'blocks' | 'snippets' | 'outline'>('blocks')
 const rightTab = ref<'block' | 'vars' | 'data'>('block')
 const canvasZoom = ref<'auto' | number>('auto')
@@ -2152,10 +2163,12 @@ function onBlockDragStart(idx: number) {
 }
 
 function onCanvasDrop() {
+  dragOverIdx.value = -1
   if (dragPaletteType) { appendBlock(dragPaletteType); dragPaletteType = null }
 }
 
 function onBlockDrop(targetIdx: number) {
+  dragOverIdx.value = -1
   if (dragPaletteType) {
     pushUndoSnapshot()
     blocks.value.splice(targetIdx, 0, createBlock(dragPaletteType))
@@ -2527,32 +2540,55 @@ function onSelectTemplate(val: any) {
   if (found) applyTemplate(found)
 }
 
+async function saveBlockAsComponent(blk: ContractBlock) {
+  const name = `${blk.title || blockLabel(blk.type)}（自定义组件）`
+  await request.post('/doc-studio/components', {
+    name,
+    category: 'CUSTOM',
+    icon: '🧩',
+    description: `从合同模板「${tplMeta.name}」一键抽离保存`,
+    blocksJson: JSON.stringify([blk])
+  })
+  await loadCustomComponents()
+  MessagePlugin.success(`已将「${name}」保存到原子组件库！`)
+}
+
+function restoreLocalDraft() {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed.blocks)) {
+      pushUndoSnapshot()
+      blocks.value = parsed.blocks
+      if (Array.isArray(parsed.variables)) variables.value = parsed.variables
+      if (parsed.name) tplMeta.name = parsed.name
+      selectedIdx.value = blocks.value.length > 0 ? 0 : -1
+      MessagePlugin.success('已恢复上次未保存的本地草稿')
+    }
+  } catch {
+    MessagePlugin.error('草稿数据损坏，无法恢复')
+  }
+}
+
 function createBlankTemplate() {
   selectedId.value = undefined
   tplMeta.id = null
   tplMeta.templateCode = ''
-  tplMeta.name = '新建自定义合同模板'
+  tplMeta.name = '未命名合同模板'
   tplMeta.category = 'SERVICE'
   tplMeta.description = ''
-  blocks.value = [createBlock('header'), createBlock('kv_grid'), createBlock('clause'), createBlock('custom_table'), createBlock('signature')]
-  variables.value = [
-    { key: 'contractNo', label: '合同编号', defaultValue: 'HT-2026-0001', sourceType: 'SQL' },
-    { key: 'partyA', label: '甲方名称', defaultValue: '优数智能科技有限公司', sourceType: 'FIXED' },
-    { key: 'partyB', label: '乙方名称', defaultValue: '合作方有限公司', sourceType: 'MANUAL' },
-    { key: 'totalAmount', label: '合同总金额', defaultValue: '100,000.00', sourceType: 'SQL' },
-    { key: 'signDate', label: '签订日期', defaultValue: '2026年12月31日', sourceType: 'MANUAL' }
-  ]
-  selectedIdx.value = 0
-  isDirty.value = true
+  blocks.value = []
+  variables.value = []
+  selectedIdx.value = -1
+  undoStack.value = []
+  redoStack.value = []
+  isDirty.value = false
 }
 
 async function loadTemplates() {
   const { data } = await request.get<ApiResult<ContractTemplate[]>>('/doc-studio/contract-templates')
   templates.value = data.data || []
-  if (templates.value.length > 0 && !tplMeta.id) {
-    selectedId.value = templates.value[0].id
-    applyTemplate(templates.value[0])
-  }
 }
 
 async function saveTemplate() {
@@ -2577,6 +2613,8 @@ async function saveTemplate() {
       : await request.post<ApiResult<ContractTemplate>>('/doc-studio/contract-templates', payload)
     MessagePlugin.success('合同模板已保存，可在「模板管理库」中统一管理')
     isDirty.value = false
+    localStorage.removeItem(DRAFT_KEY)
+    hasLocalDraft.value = false
     await loadTemplates()
     if (res.data.data) { selectedId.value = res.data.data.id; applyTemplate(res.data.data) }
   } finally { saving.value = false }
@@ -2723,13 +2761,53 @@ function sendToOaApproval() {
 }
 
 function handleKeydown(e: KeyboardEvent) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo() }
-  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
-  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveTemplate() }
+  const tag = (e.target as HTMLElement | null)?.tagName
+  const isEditingInput = tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveTemplate(); return }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isEditingInput) { e.preventDefault(); undo(); return }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !isEditingInput) { e.preventDefault(); redo(); return }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !isEditingInput && selectedIdx.value >= 0) {
+    e.preventDefault(); duplicateBlock(selectedIdx.value); return
+  }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !isEditingInput && selectedIdx.value >= 0) {
+    e.preventDefault(); removeBlock(selectedIdx.value)
+  }
 }
+
+function handleBeforeUnload(e: BeforeUnloadEvent) {
+  if (isDirty.value && blocks.value.length > 0) {
+    e.preventDefault()
+    e.returnValue = ''
+  }
+}
+
+let draftTimer: ReturnType<typeof setTimeout> | null = null
+watch([blocks, variables], () => {
+  if (!isDirty.value || blocks.value.length === 0) return
+  if (draftTimer) clearTimeout(draftTimer)
+  draftTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        name: tplMeta.name,
+        blocks: blocks.value,
+        variables: variables.value,
+        savedAt: Date.now()
+      }))
+      hasLocalDraft.value = true
+    } catch { /* ignore quota */ }
+  }, 800)
+}, { deep: true })
+
+onBeforeRouteLeave(() => {
+  if (isDirty.value && blocks.value.length > 0) {
+    return window.confirm('当前合同模板有未保存的修改（已自动备份至本地草稿），确定要离开吗？')
+  }
+  return true
+})
 
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('beforeunload', handleBeforeUnload)
   if (typeof ResizeObserver !== 'undefined') {
     canvasResizeObserver = new ResizeObserver((entries) => {
       for (const e of entries) {
@@ -2752,12 +2830,16 @@ onMounted(async () => {
     if (target) {
       selectedId.value = target.id
       applyTemplate(target)
+      return
     }
   }
+  createBlankTemplate()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+  if (draftTimer) clearTimeout(draftTimer)
   canvasResizeObserver?.disconnect()
   paperResizeObserver?.disconnect()
 })
@@ -2854,6 +2936,7 @@ onBeforeUnmount(() => {
 .cs-block-wrap { position: relative; padding: 8px 10px; margin-bottom: 8px; border-radius: 6px; border: 1px solid transparent; transition: all 0.15s; }
 .cs-block-wrap.is-design:hover { border-color: #93c5fd; background: rgba(239, 246, 255, 0.35); }
 .cs-block-wrap.is-selected { border-color: #0052d9; background: rgba(239, 246, 255, 0.52); }
+.cs-block-wrap.is-drag-over { border-top: 3px solid #0052d9 !important; }
 .cs-block-wrap.is-locked { border-left: 3px solid #f59e0b; }
 .cs-block-wrap.border-solid { border: 1px solid #94a3b8; }
 .cs-block-wrap.border-dashed { border: 1px dashed #94a3b8; }

@@ -446,6 +446,8 @@ const showMonitorGroup = computed(() =>
 )
 
 const allCommands: CommandItem[] = [
+  { id: 'act-contract', group: '快捷操作', label: '新建空白合同模板', desc: '进入可视化合同画板，从零空白画布拖拽搭建', keywords: 'xinjian hetong kongbai contract studio new', action: () => router.push('/contract-studio?new=1') },
+  { id: 'act-comp', group: '快捷操作', label: '新建空白原子组件', desc: '进入原子组件工坊，用底层原子设计可复用组件', keywords: 'xinjian zujian yuanzi component studio new', action: () => router.push('/component-studio') },
   { id: 'act-doc', group: '快捷操作', label: '新建公文 / AI 起草', desc: '进入 AI 公文工作台创建新稿件', keywords: 'xinjian gongwen qicao draft doc studio', perm: 'doc:studio:use', action: () => router.push('/doc-studio?new=1') },
   { id: 'act-oa', group: '快捷操作', label: '发起 OA 审批', desc: '报销、请假、采购或合同用印审批', keywords: 'faqi shenpi approval expense leave purchase contract', action: () => router.push('/approvals?new=1') },
   { id: 'act-upload', group: '快捷操作', label: '上传制度文档', desc: '上传 PDF/Word/Markdown 并切片入库', keywords: 'shangchuan zhidu upload knowledge kb', perm: 'rag:doc:add', action: () => router.push('/knowledge?upload=1') },
@@ -453,7 +455,11 @@ const allCommands: CommandItem[] = [
   { id: 'nav-kb', group: '页面跳转', label: '知识库中心', desc: '制度文档管理、在线建稿、Chunk Studio 与调试实验室', keywords: 'zhishiku knowledge rag chunk debug', action: () => router.push('/knowledge') },
   { id: 'nav-chat', group: '页面跳转', label: 'AI 制度问答', desc: 'ACL 权限隔离多轮对话与 Prompt 模板库', keywords: 'wenda chat rag prompt', action: () => router.push('/chat') },
   { id: 'nav-doc', group: '页面跳转', label: 'AI 公文与合规', desc: 'AI 起草通知制度、法务合规审查与一键入库', keywords: 'gongwen hegui doc studio review', perm: 'doc:studio:use', action: () => router.push('/doc-studio') },
+  { id: 'nav-contracts', group: '页面跳转', label: '合同模板管理', desc: '统一管理合同范本、复制业务引用地址与 iframe 嵌入码', keywords: 'hetong guanli contract manage template jimu', action: () => router.push('/contracts') },
+  { id: 'nav-contract-studio', group: '页面跳转', label: '可视化合同画板', desc: '拖拽搭建 A4 合同模板、SQL/API 联动与公式计算', keywords: 'hetong huaban contract studio editor', action: () => router.push('/contract-studio') },
+  { id: 'nav-comp-studio', group: '页面跳转', label: '原子组件工坊', desc: '使用底层原子自由拼装并管理企业级可复用合同组件', keywords: 'yuanzi zujian gongfang component studio', action: () => router.push('/component-studio') },
   { id: 'nav-oa', group: '页面跳转', label: 'OA 审批中心', desc: '待办批量办理、流转时间轴与流程定义', keywords: 'shenpi oa flowable task', action: () => router.push('/approvals') },
+  { id: 'nav-form-designer', group: '页面跳转', label: '动态表单设计器', desc: '可视化低代码设计 OA 审批自定义表单', keywords: 'dongtai biaodan form designer lowcode', action: () => router.push('/oa/form-designer') },
   { id: 'nav-designer', group: '页面跳转', label: '流程画板设计器', desc: '可视化编排 BPMN 2.0 审批流并一键部署至 Flowable', keywords: 'liucheng huaban shejiqi workflow designer bpmn flowable canvas', perm: 'oa:process:design', action: () => router.push('/oa/designer') },
   { id: 'nav-org', group: '系统管理', label: '用户与部门', desc: '企业组织树、部门架构与成员管理', keywords: 'zuzhi yonghu bumen org user dept tree', perm: 'sys:user:list', action: () => router.push('/admin/org') },
   { id: 'nav-roles', group: '系统管理', label: '角色权限', desc: 'RBAC 角色维护、数据范围与菜单授权', keywords: 'juese quanxian role rbac menu permission', perm: 'sys:role:list', action: () => router.push('/admin/roles') },

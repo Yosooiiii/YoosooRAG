@@ -41,7 +41,29 @@ const router = createRouter({
   ]
 })
 
+let routeBarEl: HTMLDivElement | null = null
+function showRouteBar() {
+  if (!routeBarEl) {
+    routeBarEl = document.createElement('div')
+    routeBarEl.style.cssText = 'position:fixed;top:0;left:0;height:2.5px;background:#0052d9;z-index:99999;transition:width 0.25s ease,opacity 0.2s ease;pointer-events:none;width:0;opacity:0;'
+    document.body.appendChild(routeBarEl)
+  }
+  routeBarEl.style.opacity = '1'
+  routeBarEl.style.width = '70%'
+}
+function finishRouteBar() {
+  if (!routeBarEl) return
+  routeBarEl.style.width = '100%'
+  setTimeout(() => {
+    if (routeBarEl) {
+      routeBarEl.style.opacity = '0'
+      routeBarEl.style.width = '0'
+    }
+  }, 220)
+}
+
 router.beforeEach((to) => {
+  showRouteBar()
   const token = localStorage.getItem('yosoo_token')
   if (to.path !== '/login' && !token) {
     return '/login'
@@ -57,6 +79,16 @@ router.beforeEach((to) => {
     }
   }
   return true
+})
+
+router.afterEach((to) => {
+  finishRouteBar()
+  const title = to.meta?.title ? `${String(to.meta.title)} - YoosooRAG` : 'YoosooRAG - 企业级 RAG + AI-OA 审批流工作台'
+  document.title = title
+})
+
+router.onError(() => {
+  finishRouteBar()
 })
 
 export default router
