@@ -32,9 +32,59 @@
         }"
       >
         <template v-for="blk in blocks" :key="blk.id">
-          <div class="cv-blk" :style="blkInlineStyle(blk)">
+          <div
+            class="cv-blk"
+            :class="{ 'is-keep': blk.style?.keepTogether !== false, 'is-break-before': Boolean(blk.style?.pageBreakBefore) }"
+            :style="blkInlineStyle(blk)"
+          >
+            <!-- 超细原子 1: 多栏嵌套容器 -->
+            <div
+              v-if="blk.type === 'row_container'"
+              class="cv-row-container"
+              :class="{ 'has-outer-border': blk.outerBorder, 'has-inner-divider': blk.innerDivider }"
+              :style="{ gridTemplateColumns: blk.colWidths || '1fr 1fr' }"
+            >
+              <div v-for="(col, cIdx) in blk.nestedCols || []" :key="cIdx" class="cv-row-col">
+                <div v-for="(ch, chIdx) in col.items || []" :key="chIdx">
+                  <div v-if="ch.kind === 'title'" style="font-weight: 700; margin-bottom: 4px" :style="{ textAlign: ch.align || 'left' }">{{ renderText(ch.text) }}</div>
+                  <div v-else-if="ch.kind === 'kv'" class="cv-na-kv">
+                    <span>{{ renderText(ch.label) }}</span>
+                    <span :class="{ 'cv-na-ul': ch.underline }">{{ renderText(ch.text) }}</span>
+                  </div>
+                  <div v-else-if="ch.kind === 'text'">{{ renderText(ch.text) }}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 超细原子 2: 合并单元格网格表 -->
+            <div v-else-if="blk.type === 'rich_grid_table'" style="margin: 10px 0">
+              <div v-if="blk.title" style="font-weight: 600; margin-bottom: 4px">{{ renderText(blk.title) }}</div>
+              <table class="cv-table">
+                <tbody>
+                  <tr v-for="(row, rIdx) in blk.gridRows || []" :key="rIdx">
+                    <td
+                      v-for="(c, cIdx) in row"
+                      :key="cIdx"
+                      :colspan="c.colspan || 1"
+                      :style="{ textAlign: c.align || 'left', fontWeight: c.bold ? 700 : 400, background: c.bg || undefined }"
+                    >
+                      {{ renderText(c.text) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- 超细原子 3: 行内文字+下划线流 -->
+            <div v-else-if="blk.type === 'inline_flow'" style="line-height: 2; margin: 6px 0">
+              <template v-for="(seg, sIdx) in blk.segments || []" :key="sIdx">
+                <span v-if="seg.kind === 'text'" :style="{ fontWeight: seg.bold ? 700 : 400 }">{{ renderText(seg.text) }}</span>
+                <span v-else class="cv-inline-slot" :style="{ minWidth: `${seg.minWidth || 90}px` }">{{ renderText(seg.text) }}</span>
+              </template>
+            </div>
+
             <!-- 标题头 -->
-            <div v-if="blk.type === 'header'" :style="{ textAlign: blk.align || 'center', marginBottom: '16px' }">
+            <div v-else-if="blk.type === 'header'" :style="{ textAlign: blk.align || 'center', marginBottom: '16px' }">
               <h1 style="margin: 0 0 6px; font-size: 24px; letter-spacing: 3px">{{ renderText(blk.title) }}</h1>
               <p v-if="blk.subtitle" style="margin: 0; font-size: 13px; color: #475569">{{ renderText(blk.subtitle) }}</p>
             </div>
@@ -246,10 +296,23 @@ onMounted(async () => {
 .cv-valid-line { display: inline-block; min-width: 140px; text-align: center; border-bottom: 1px solid #0f172a; }
 .cv-parties { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .cv-party-box { border: 1px solid #cbd5e1; padding: 10px; }
+.cv-row-container { display: grid; margin: 10px 0; }
+.cv-row-container.has-outer-border { border: 1px solid #0f172a; }
+.cv-row-col { padding: 8px 10px; line-height: 1.9; }
+.cv-row-container.has-inner-divider .cv-row-col + .cv-row-col { border-left: 1px solid #0f172a; }
+.cv-na-kv { display: flex; align-items: baseline; gap: 4px; }
+.cv-na-ul { flex: 1; border-bottom: 1px solid #0f172a; padding: 0 6px; }
+.cv-inline-slot { display: inline-block; border-bottom: 1px solid #0f172a; text-align: center; padding: 0 6px; margin: 0 3px; }
+.cv-blk.is-keep { break-inside: avoid; page-break-inside: avoid; }
+.cv-blk.is-break-before { break-before: page; page-break-before: always; }
 @media print {
+  @page { size: A4; margin: 16mm; }
   .no-print { display: none !important; }
   .cv-shell { background: #fff; }
   .cv-stage { padding: 0; }
-  .cv-paper { box-shadow: none; width: 100%; padding: 0 !important; }
+  .cv-paper { box-shadow: none; width: 100%; padding: 0 !important; min-height: auto; }
+  thead { display: table-header-group; }
+  tr, table, .cv-blk.is-keep { break-inside: avoid; page-break-inside: avoid; }
+  h1, h2, h3 { break-after: avoid; page-break-after: avoid; }
 }
 </style>

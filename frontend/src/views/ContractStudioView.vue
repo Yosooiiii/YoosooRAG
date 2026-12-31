@@ -23,8 +23,11 @@
           <template #icon><AddIcon /></template>
           新建
         </t-button>
-        <t-button size="small" variant="outline" title="将画布中多个原子组件封装为可复用自定义组件" @click="openComposeModal">
-          🧩 封装组件
+        <t-button size="small" variant="outline" title="用最细粒度原子从零设计并保存全新的自定义组件" @click="openComposeModal">
+          🧩 原子组件工坊
+        </t-button>
+        <t-button size="small" variant="text" title="检测哪些组件跨越 A4 页边界，打印时自动整体顺延防截断" @click="scanPageBreakRisks">
+          📄 防跨页检测
         </t-button>
         <t-button v-if="tplMeta.id" size="small" variant="text" @click="router.push(`/contract-view/${tplMeta.id}`)">
           🔗 业务预览页
@@ -254,7 +257,10 @@
                 {
                   'is-selected': viewMode === 'design' && !immersivePreview && selectedIdx === idx,
                   'is-design': viewMode === 'design' && !immersivePreview,
-                  'is-locked': blk.locked
+                  'is-locked': blk.locked,
+                  'is-keep-together': blk.style?.keepTogether !== false,
+                  'is-page-break-before': Boolean(blk.style?.pageBreakBefore),
+                  'is-straddling': straddlingBlockIds.has(blk.id)
                 },
                 blk.style?.borderMode ? `border-${blk.style.borderMode}` : '',
                 { 'is-cond-hidden': viewMode === 'design' && blk.style?.showWhen && !evaluateShowWhen(blk.style?.showWhen) }
@@ -270,6 +276,9 @@
               <div v-if="viewMode === 'design' && !immersivePreview" class="cs-block-toolbar" @click.stop>
                 <div class="cs-block-tags">
                   <span class="cs-block-tag">{{ blk.locked ? '🔒 ' : '' }}{{ blockLabel(blk.type) }}</span>
+                  <span v-if="blk.style?.keepTogether !== false" class="cs-keep-badge" title="打印时整体保持在同一页，绝不半截截断">防截断</span>
+                  <span v-if="blk.style?.pageBreakBefore" class="cs-cond-badge">前换页</span>
+                  <span v-if="straddlingBlockIds.has(blk.id)" class="cs-warn-badge">⚠ 跨页线：打印将整体顺延下页</span>
                   <span v-if="blk.style?.showWhen" class="cs-cond-badge">条件: {{ blk.style.showWhen }}</span>
                 </div>
                 <div class="cs-block-btns">
@@ -281,8 +290,63 @@
                 </div>
               </div>
 
+              <!-- 超细原子 1: 自由多栏嵌套行容器（可自由拼装任何双栏/三栏抬头、开户行签章表等） -->
+              <div
+                v-if="blk.type === 'row_container'"
+                class="cb-row-container"
+                :class="{ 'has-outer-border': blk.outerBorder, 'has-inner-divider': blk.innerDivider }"
+                :style="{ gridTemplateColumns: blk.colWidths || '1fr 1fr' }"
+              >
+                <div v-for="(col, cIdx) in blk.nestedCols || []" :key="cIdx" class="cb-row-col">
+                  <div v-for="(child, chIdx) in col.items || []" :key="chIdx" class="cb-nested-atom">
+                    <div v-if="child.kind === 'title'" class="cb-na-title" :style="{ textAlign: child.align || 'left' }" v-html="renderRichHtml(child.text)" />
+                    <div v-else-if="child.kind === 'kv'" class="cb-na-kv">
+                      <span class="cb-na-k" v-html="renderRichHtml(child.label)" />
+                      <span class="cb-na-v" :class="{ 'is-underline': child.underline }" v-html="renderRichHtml(child.text)" />
+                    </div>
+                    <div v-else-if="child.kind === 'text'" class="cb-na-text" v-html="renderRichHtml(child.text)" />
+                    <hr v-else-if="child.kind === 'line'" class="cb-na-line" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- 超细原子 2: 支持单元格合并 (colspan) 的真·自由网格表 -->
+              <div v-else-if="blk.type === 'rich_grid_table'" class="cb-table-block">
+                <div v-if="blk.title" style="font-weight: 600; margin-bottom: 5px" v-html="renderRichHtml(blk.title)" />
+                <table class="cb-table cb-rich-grid-tbl">
+                  <tbody>
+                    <tr v-for="(row, rIdx) in blk.gridRows || []" :key="rIdx">
+                      <td
+                        v-for="(cell, cIdx) in row"
+                        :key="cIdx"
+                        :colspan="cell.colspan || 1"
+                        :style="{
+                          textAlign: (cell.align || 'left') as any,
+                          fontWeight: cell.bold ? 700 : 400,
+                          backgroundColor: cell.bg || undefined
+                        }"
+                        v-html="renderRichHtml(cell.text)"
+                      />
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- 超细原子 3: 行内混排流（固定文字 + 下划线填空槽 + 变量，任意组合） -->
+              <div v-else-if="blk.type === 'inline_flow'" class="cb-inline-flow">
+                <template v-for="(seg, sIdx) in blk.segments || []" :key="sIdx">
+                  <span v-if="seg.kind === 'text'" :style="{ fontWeight: seg.bold ? 700 : 400 }" v-html="renderRichHtml(seg.text)" />
+                  <span
+                    v-else
+                    class="cb-inline-slot"
+                    :style="{ minWidth: `${seg.minWidth || 90}px` }"
+                    v-html="renderRichHtml(seg.text)"
+                  />
+                </template>
+              </div>
+
               <!-- 贸易 1: 无边框买卖方抬头 -->
-              <div v-if="blk.type === 'trade_meta'" class="cb-trade-meta">
+              <div v-else-if="blk.type === 'trade_meta'" class="cb-trade-meta">
                 <div class="cb-tm-left">
                   <div><strong>{{ renderText(blk.partyALabel || '卖方') }}：</strong><span v-html="renderRichHtml(blk.partyAName)" /></div>
                   <div style="margin-top: 14px"><strong>{{ renderText(blk.partyBLabel || '买方') }}：</strong><span v-html="renderRichHtml(blk.partyBName)" /></div>
@@ -596,7 +660,92 @@
                 <t-input v-model="selectedBlock.title" @change="markDirty" />
               </t-form-item>
 
-              <template v-if="selectedBlock.type === 'trade_meta'">
+              <template v-if="selectedBlock.type === 'row_container'">
+                <t-form-item label="列宽比例（CSS Grid，如 1fr 1fr / 60% 40% / 1fr 1fr 1fr）">
+                  <t-input v-model="selectedBlock.colWidths" size="small" @change="markDirty" />
+                </t-form-item>
+                <div class="cs-row-2" style="margin-bottom: 8px">
+                  <t-checkbox v-model="selectedBlock.outerBorder">显示外边框</t-checkbox>
+                  <t-checkbox v-model="selectedBlock.innerDivider">显示栏间竖线</t-checkbox>
+                </div>
+                <div class="cs-rows-head">
+                  <span>分栏配置 ({{ selectedBlock.nestedCols?.length || 0 }} 栏)</span>
+                  <t-button size="small" variant="text" theme="primary" @click="addNestedCol(selectedBlock)">+ 加一栏</t-button>
+                </div>
+                <div v-for="(col, cIdx) in selectedBlock.nestedCols || []" :key="cIdx" class="cs-row-card">
+                  <div class="cs-rows-head">
+                    <span>第 {{ cIdx + 1 }} 栏子元素</span>
+                    <div>
+                      <t-button size="small" variant="text" theme="primary" @click="col.items.push({ kind: 'kv', label: '字段：', text: '{{var}}', underline: false })">+ 键值行</t-button>
+                      <t-button size="small" variant="text" @click="col.items.push({ kind: 'title', text: '栏标题', align: 'center' })">+ 标题</t-button>
+                      <t-button size="small" variant="text" theme="danger" :disabled="(selectedBlock.nestedCols?.length || 0) <= 1" @click="selectedBlock.nestedCols?.splice(cIdx, 1)">删栏</t-button>
+                    </div>
+                  </div>
+                  <div v-for="(ch, chIdx) in col.items" :key="chIdx" class="cs-sub-atom-edit">
+                    <div class="cs-row-2">
+                      <t-input v-if="ch.kind === 'kv'" v-model="ch.label" size="small" placeholder="标签" />
+                      <t-input v-model="ch.text" size="small" placeholder="固定字或 {{变量}}" />
+                    </div>
+                    <div class="cs-sub-atom-ops">
+                      <t-checkbox v-if="ch.kind === 'kv'" v-model="ch.underline">下划线</t-checkbox>
+                      <t-button size="small" variant="text" theme="danger" @click="col.items.splice(chIdx, 1)">移除</t-button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <template v-else-if="selectedBlock.type === 'rich_grid_table'">
+                <div class="cs-rows-head">
+                  <span>自由合并网格行 ({{ selectedBlock.gridRows?.length || 0 }} 行)</span>
+                  <t-button size="small" variant="text" theme="primary" @click="selectedBlock.gridRows?.push([{ text: '新单元格', colspan: 1, align: 'left' }, { text: '', colspan: 1, align: 'left' }])">+ 加一行</t-button>
+                </div>
+                <div v-for="(row, rIdx) in selectedBlock.gridRows || []" :key="rIdx" class="cs-row-card">
+                  <div class="cs-rows-head">
+                    <span>第 {{ rIdx + 1 }} 行 ({{ row.length }} 格)</span>
+                    <div>
+                      <t-button size="small" variant="text" theme="primary" @click="row.push({ text: '', colspan: 1, align: 'left' })">+ 加格</t-button>
+                      <t-button size="small" variant="text" theme="danger" @click="selectedBlock.gridRows?.splice(rIdx, 1)">删行</t-button>
+                    </div>
+                  </div>
+                  <div v-for="(cell, cIdx) in row" :key="cIdx" class="cs-sub-atom-edit">
+                    <t-input v-model="cell.text" size="small" placeholder="文本或 {{变量}}" />
+                    <div class="cs-row-3" style="margin-top: 4px; align-items: center">
+                      <span style="font-size: 11px">跨列:</span>
+                      <t-input-number v-model="cell.colspan" :min="1" :max="12" size="small" theme="normal" style="width: 64px" />
+                      <t-checkbox v-model="cell.bold">加粗</t-checkbox>
+                      <t-select v-model="cell.align" size="small" style="width: 72px">
+                        <t-option value="left" label="左" />
+                        <t-option value="center" label="中" />
+                        <t-option value="right" label="右" />
+                      </t-select>
+                      <t-button size="small" variant="text" theme="danger" :disabled="row.length <= 1" @click="row.splice(cIdx, 1)">×</t-button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <template v-else-if="selectedBlock.type === 'inline_flow'">
+                <div class="cs-rows-head">
+                  <span>行内片段 ({{ selectedBlock.segments?.length || 0 }})</span>
+                  <div>
+                    <t-button size="small" variant="text" theme="primary" @click="selectedBlock.segments?.push({ kind: 'text', text: '固定文字' })">+ 固定字</t-button>
+                    <t-button size="small" variant="text" theme="warning" @click="selectedBlock.segments?.push({ kind: 'slot', text: '{{var}}', minWidth: 100 })">+ 下划线槽</t-button>
+                  </div>
+                </div>
+                <div v-for="(seg, sIdx) in selectedBlock.segments || []" :key="sIdx" class="cs-row-card">
+                  <div class="cs-row-2">
+                    <t-tag size="small" variant="light" :theme="seg.kind === 'slot' ? 'warning' : 'default'">
+                      {{ seg.kind === 'slot' ? '下划线填空槽' : '固定文字' }}
+                    </t-tag>
+                    <t-input-number v-if="seg.kind === 'slot'" v-model="seg.minWidth" :min="40" :max="400" size="small" theme="normal" placeholder="最小宽度" />
+                    <t-checkbox v-else v-model="seg.bold">加粗</t-checkbox>
+                  </div>
+                  <t-input v-model="seg.text" size="small" placeholder="内容或 {{变量}}" />
+                  <t-button size="small" variant="text" theme="danger" @click="selectedBlock.segments?.splice(sIdx, 1)">移除</t-button>
+                </div>
+              </template>
+
+              <template v-else-if="selectedBlock.type === 'trade_meta'">
                 <t-form-item label="卖方称谓"><t-input v-model="selectedBlock.partyALabel" /></t-form-item>
                 <t-form-item label="卖方全称"><t-input v-model="selectedBlock.partyAName" /></t-form-item>
                 <t-form-item label="买方称谓"><t-input v-model="selectedBlock.partyBLabel" /></t-form-item>
@@ -888,6 +1037,20 @@
               <t-form-item label="条件显隐表达式（如 totalAmount > 50000）">
                 <t-input :value="ensureStyle(selectedBlock).showWhen || ''" size="small" placeholder="留空表示始终显示" @change="(v: any) => (ensureStyle(selectedBlock).showWhen = String(v))" />
               </t-form-item>
+              <div class="cs-row-2" style="margin-bottom: 8px">
+                <t-checkbox
+                  :checked="ensureStyle(selectedBlock).keepTogether !== false"
+                  @change="(v: boolean) => { ensureStyle(selectedBlock).keepTogether = v; markDirty() }"
+                >
+                  防跨页截断 (整块打印)
+                </t-checkbox>
+                <t-checkbox
+                  :checked="Boolean(ensureStyle(selectedBlock).pageBreakBefore)"
+                  @change="(v: boolean) => { ensureStyle(selectedBlock).pageBreakBefore = v; markDirty() }"
+                >
+                  此组件前强制换页
+                </t-checkbox>
+              </div>
             </t-form>
           </template>
           <div v-else class="cs-empty-tip">点击或双击画布中任意组件即可编辑内容与独立样式</div>
@@ -1147,21 +1310,41 @@
       </div>
     </t-dialog>
 
-    <!-- 自定义复合组件封装弹窗 -->
-    <t-dialog v-model:visible="composeModalVisible" header="将原子组件组合封装为「我的自定义组件」" width="540px" @confirm="saveCustomComponent">
-      <t-form label-align="top" size="small">
-        <t-form-item label="自定义组件名称">
-          <t-input v-model="composeName" placeholder="例如：大宗点价规则套组 / 铝锭商品表+质检条款" />
-        </t-form-item>
-        <t-form-item label="勾选要组合打包的当前画布组件">
-          <div class="cs-compose-list">
-            <label v-for="(b, idx) in blocks" :key="b.id" class="cs-compose-item">
-              <input v-model="composeSelectedIds" type="checkbox" :value="b.id" />
-              <span>{{ idx + 1 }}. [{{ blockLabel(b.type) }}] {{ b.title || b.content?.slice(0, 24) || '未命名' }}</span>
-            </label>
+    <!-- 原子组件工坊：用最细粒度原子从零设计并保存全新的自定义组件 -->
+    <t-dialog v-model:visible="composeModalVisible" header="🧩 原子组件工坊（用最细粒度原子从零创造全新组件）" width="760px" @confirm="saveStudioComponent">
+      <div class="cs-studio-intro">
+        如果系统内置组件不满足你的版式，可在这里直接用 <strong>自由多栏嵌套容器 / 合并单元格网格表 / 行内下划线混排流</strong> 从零搭建，保存后立即出现在左侧组件库，随时拖入任意合同！
+      </div>
+      <div class="cs-studio-bar">
+        <t-input v-model="composeName" size="small" placeholder="给你的新组件起个名字，如：贸易双栏开户行签章表" style="flex: 1" />
+        <t-button size="small" variant="outline" @click="loadTradeSigAtomPreset">示例：用原子搭建「贸易开户行签章表」</t-button>
+        <t-button size="small" variant="outline" @click="loadCurrentCanvasIntoStudio">导入当前选中块</t-button>
+      </div>
+      <div class="cs-studio-atoms-bar">
+        <span>添加底层原子：</span>
+        <t-button size="small" variant="outline" @click="studioDraftBlocks.push(createBlock('row_container'))">+ 多栏嵌套容器</t-button>
+        <t-button size="small" variant="outline" @click="studioDraftBlocks.push(createBlock('rich_grid_table'))">+ 合并单元格网格表</t-button>
+        <t-button size="small" variant="outline" @click="studioDraftBlocks.push(createBlock('inline_flow'))">+ 行内文字与下划线流</t-button>
+        <t-button size="small" variant="outline" @click="studioDraftBlocks.push(createBlock('heading'))">+ 独立标题</t-button>
+        <t-button size="small" variant="outline" @click="studioDraftBlocks.push(createBlock('paragraph'))">+ 自由段落</t-button>
+      </div>
+      <div class="cs-studio-preview">
+        <div v-if="studioDraftBlocks.length === 0" class="cs-empty-tip">
+          点击上方原子按钮从零拼装，或点「示例：用原子搭建贸易开户行签章表」体验原子组合威力
+        </div>
+        <div v-for="(sb, sIdx) in studioDraftBlocks" :key="sb.id" class="cs-studio-item">
+          <div class="cs-rows-head">
+            <t-tag size="small" variant="light" theme="primary">{{ sIdx + 1 }}. {{ blockLabel(sb.type) }}</t-tag>
+            <t-button size="small" variant="text" theme="danger" @click="studioDraftBlocks.splice(sIdx, 1)">移除</t-button>
           </div>
-        </t-form-item>
-      </t-form>
+          <div class="cs-studio-item-desc">
+            <span v-if="sb.type === 'row_container'">{{ sb.nestedCols?.length || 2 }} 栏嵌套容器（外框={{ sb.outerBorder ? '有' : '无' }}，栏间竖线={{ sb.innerDivider ? '有' : '无' }}）</span>
+            <span v-else-if="sb.type === 'rich_grid_table'">{{ sb.gridRows?.length || 0 }} 行合并单元格网格表</span>
+            <span v-else-if="sb.type === 'inline_flow'">行内混排流（{{ sb.segments?.length || 0 }} 个片段）</span>
+            <span v-else>{{ sb.title || sb.content?.slice(0, 40) || blockLabel(sb.type) }}</span>
+          </div>
+        </div>
+      </div>
     </t-dialog>
 
     <!-- 手写签名板弹窗 -->
@@ -1213,12 +1396,38 @@ interface BlockStyle {
   marginTop?: number
   marginBottom?: number
   showWhen?: string
+  keepTogether?: boolean
+  pageBreakBefore?: boolean
 }
 
 type BlockType =
+  | 'row_container' | 'rich_grid_table' | 'inline_flow'
   | 'heading' | 'paragraph' | 'kv_grid' | 'multi_col' | 'custom_table' | 'checkbox_group' | 'hand_sign' | 'qrcode' | 'toc' | 'spacer' | 'page_break'
   | 'trade_meta' | 'trade_table' | 'underline_field' | 'nested_clause' | 'trade_signature'
   | 'header' | 'parties' | 'clause' | 'amount_table' | 'nda_ip' | 'dispute' | 'attachment_list' | 'callout' | 'divider' | 'signature'
+
+interface NestedAtomItem {
+  kind: 'title' | 'kv' | 'text' | 'line'
+  label?: string
+  text?: string
+  align?: 'left' | 'center' | 'right'
+  underline?: boolean
+}
+
+interface GridCell {
+  text: string
+  colspan?: number
+  align?: 'left' | 'center' | 'right'
+  bold?: boolean
+  bg?: string
+}
+
+interface InlineSegment {
+  kind: 'text' | 'slot'
+  text: string
+  bold?: boolean
+  minWidth?: number
+}
 
 interface ContractBlock {
   id: string
@@ -1232,6 +1441,12 @@ interface ContractBlock {
   bold?: boolean
   italic?: boolean
   columns?: number
+  colWidths?: string
+  outerBorder?: boolean
+  innerDivider?: boolean
+  nestedCols?: { items: NestedAtomItem[] }[]
+  gridRows?: GridCell[][]
+  segments?: InlineSegment[]
   kvItems?: { label: string; value: string }[]
   colBoxes?: { title: string; content: string }[]
   tableHeaders?: string[]
@@ -1308,10 +1523,13 @@ const fontOptions = ref([
 ])
 
 const atomicPalette: { type: BlockType; label: string; desc: string; icon: string }[] = [
+  { type: 'row_container', label: '多栏嵌套行容器', desc: '任意比例列+外框+内嵌原子', icon: '◫' },
+  { type: 'rich_grid_table', label: '合并单元格网格表', desc: '支持 colspan 跨列合并', icon: '⊞' },
+  { type: 'inline_flow', label: '行内文字+下划线流', desc: '固定字与下划线槽自由混排', icon: 'A̲' },
   { type: 'heading', label: '独立标题块', desc: 'H1/H2/H3 任意层级', icon: 'T' },
   { type: 'paragraph', label: '自由文本段落', desc: '固定字+变量/缩进/加粗', icon: '¶' },
   { type: 'multi_col', label: '自由分栏容器', desc: '2~3 栏并排自由排版', icon: '▥' },
-  { type: 'kv_grid', label: '自由键值栅格', desc: '1~3 列自由增删字段', icon: '⊞' },
+  { type: 'kv_grid', label: '自由键值栅格', desc: '1~3 列自由增删字段', icon: '⚏' },
   { type: 'custom_table', label: '自由动态表格', desc: '任意列/行 + SQL灌表', icon: '▦' },
   { type: 'checkbox_group', label: '勾选框条款', desc: '付款/交付方式勾选', icon: '☑' },
   { type: 'hand_sign', label: '手写签名 / 印章', desc: '手写落款或上传Logo', icon: '✒' },
@@ -1346,7 +1564,8 @@ const CUSTOM_COMP_KEY = 'yosoo_contract_custom_components_v1'
 const customComponents = ref<CustomCompositeComponent[]>([])
 const composeModalVisible = ref(false)
 const composeName = ref('')
-const composeSelectedIds = ref<string[]>([])
+const studioDraftBlocks = ref<ContractBlock[]>([])
+const straddlingBlockIds = ref<Set<string>>(new Set())
 
 function loadCustomComponents() {
   try {
@@ -1357,22 +1576,110 @@ function loadCustomComponents() {
 
 function openComposeModal() {
   composeName.value = ''
-  composeSelectedIds.value = selectedBlock.value ? [selectedBlock.value.id] : blocks.value.slice(0, 2).map((b) => b.id)
+  studioDraftBlocks.value = []
   composeModalVisible.value = true
 }
 
-function saveCustomComponent() {
-  if (!composeName.value.trim() || composeSelectedIds.value.length === 0) {
-    MessagePlugin.warning('请填写组件名称并至少勾选 1 个组件')
+function loadCurrentCanvasIntoStudio() {
+  if (selectedBlock.value) {
+    studioDraftBlocks.value.push(JSON.parse(JSON.stringify(selectedBlock.value)))
+    MessagePlugin.success('已将当前选中块导入组件工坊')
+  } else {
+    MessagePlugin.warning('请先在画布点击选中一个组件')
+  }
+}
+
+function loadTradeSigAtomPreset() {
+  composeName.value = '自定义·双栏开户行签章表（纯原子搭建）'
+  studioDraftBlocks.value = [
+    {
+      id: `st_${Date.now()}_1`,
+      type: 'row_container',
+      colWidths: '1fr 1fr',
+      outerBorder: true,
+      innerDivider: true,
+      style: { keepTogether: true },
+      nestedCols: [
+        {
+          items: [
+            { kind: 'title', text: '卖　　方', align: 'center' },
+            { kind: 'kv', label: '卖方（章）：', text: '{{sellerName}}' },
+            { kind: 'kv', label: '住所：', text: '{{sellerAddress}}' },
+            { kind: 'kv', label: '法定代表人：', text: '' },
+            { kind: 'kv', label: '开户银行：', text: '{{sellerBank}}' },
+            { kind: 'kv', label: '账号：', text: '{{sellerAccount}}' }
+          ]
+        },
+        {
+          items: [
+            { kind: 'title', text: '买　　方', align: 'center' },
+            { kind: 'kv', label: '买方（章）：', text: '{{buyerName}}' },
+            { kind: 'kv', label: '住所：', text: '{{buyerAddress}}' },
+            { kind: 'kv', label: '法定代表人：', text: '' },
+            { kind: 'kv', label: '开户银行：', text: '{{buyerBank}}' },
+            { kind: 'kv', label: '账号：', text: '{{buyerAccount}}' }
+          ]
+        }
+      ]
+    },
+    {
+      id: `st_${Date.now()}_2`,
+      type: 'inline_flow',
+      style: { textAlign: 'right', keepTogether: true },
+      segments: [
+        { kind: 'text', text: '合同有效期限 ' },
+        { kind: 'slot', text: '{{validFrom}}', minWidth: 130 },
+        { kind: 'text', text: ' 至 ' },
+        { kind: 'slot', text: '{{validTo}}', minWidth: 130 }
+      ]
+    }
+  ]
+}
+
+function saveStudioComponent() {
+  if (!composeName.value.trim() || studioDraftBlocks.value.length === 0) {
+    MessagePlugin.warning('请填写组件名称并至少添加 1 个底层原子')
     return
   }
-  const picked = blocks.value
-    .filter((b) => composeSelectedIds.value.includes(b.id))
-    .map((b) => JSON.parse(JSON.stringify(b)))
+  const picked = studioDraftBlocks.value.map((b) => JSON.parse(JSON.stringify(b)))
   customComponents.value.unshift({ id: `cc_${Date.now()}`, name: composeName.value.trim(), blocks: picked })
   localStorage.setItem(CUSTOM_COMP_KEY, JSON.stringify(customComponents.value))
   composeModalVisible.value = false
-  MessagePlugin.success(`已封装自定义组件「${composeName.value.trim()}」（含 ${picked.length} 个原子块），可在左侧随时复用`)
+  MessagePlugin.success(`已用底层原子创造新组件「${composeName.value.trim()}」，现已在左侧组件库可用！`)
+}
+
+function addNestedCol(blk: ContractBlock) {
+  pushUndoSnapshot()
+  if (!blk.nestedCols) blk.nestedCols = []
+  blk.nestedCols.push({ items: [{ kind: 'kv', label: '新字段：', text: '{{var}}' }] })
+  blk.colWidths = blk.nestedCols.map(() => '1fr').join(' ')
+}
+
+function scanPageBreakRisks() {
+  const paperEl = document.querySelector('.cs-paper') as HTMLElement | null
+  if (!paperEl) return
+  const pageH = pageSettings.orientation === 'landscape' ? 760 : 1080
+  const paperTop = paperEl.getBoundingClientRect().top
+  const zoom = canvasZoom.value || 1
+  const straddling = new Set<string>()
+  for (const blk of blocks.value) {
+    const el = document.getElementById(`cb-${blk.id}`)
+    if (!el) continue
+    const rect = el.getBoundingClientRect()
+    const top = (rect.top - paperTop) / zoom
+    const bottom = (rect.bottom - paperTop) / zoom
+    const startPage = Math.floor(top / pageH)
+    const endPage = Math.floor((bottom - 2) / pageH)
+    if (endPage > startPage && blk.style?.keepTogether !== false) {
+      straddling.add(blk.id)
+    }
+  }
+  straddlingBlockIds.value = straddling
+  if (straddling.size === 0) {
+    MessagePlugin.success('分页检查通过：当前没有任何组件跨越 A4 分页线！')
+  } else {
+    MessagePlugin.warning(`检测到 ${straddling.size} 个组件跨越 A4 页边界（已橙色标出）；打印/导出 PDF 时因开启「防跨页截断」，系统会自动将其整体顺延至下一页，不会半截断开！`)
+  }
 }
 
 function insertCustomComponent(cc: CustomCompositeComponent) {
@@ -1709,6 +2016,35 @@ function blockLabel(type: BlockType): string {
 function createBlock(type: BlockType): ContractBlock {
   const id = `blk_${Date.now()}_${Math.floor(Math.random() * 1000)}`
   switch (type) {
+    case 'row_container':
+      return {
+        id, type, colWidths: '1fr 1fr', outerBorder: true, innerDivider: true,
+        style: { keepTogether: true },
+        nestedCols: [
+          { items: [{ kind: 'title', text: '左栏标题', align: 'center' }, { kind: 'kv', label: '名称：', text: '{{partyA}}' }, { kind: 'kv', label: '开户行：', text: '{{sellerBank}}' }] },
+          { items: [{ kind: 'title', text: '右栏标题', align: 'center' }, { kind: 'kv', label: '名称：', text: '{{partyB}}' }, { kind: 'kv', label: '开户行：', text: '{{buyerBank}}' }] }
+        ]
+      }
+    case 'rich_grid_table':
+      return {
+        id, type, title: '自由合并单元格网格表', style: { keepTogether: true },
+        gridRows: [
+          [{ text: '商品名称', colspan: 1, align: 'center', bold: true, bg: '#f8fafc' }, { text: '规格', colspan: 1, align: 'center', bold: true, bg: '#f8fafc' }, { text: '数量', colspan: 1, align: 'center', bold: true, bg: '#f8fafc' }, { text: '含税金额', colspan: 1, align: 'center', bold: true, bg: '#f8fafc' }],
+          [{ text: '{{productName}}', colspan: 1, align: 'center' }, { text: '{{specModel}}', colspan: 1, align: 'center' }, { text: '{{quantity}}', colspan: 1, align: 'center' }, { text: '¥{{totalAmount}}', colspan: 1, align: 'center' }],
+          [{ text: '总金额（人民币）', colspan: 1, align: 'center', bold: true }, { text: '¥{{totalAmount}}', colspan: 3, align: 'center', bold: true }]
+        ]
+      }
+    case 'inline_flow':
+      return {
+        id, type, style: { keepTogether: true },
+        segments: [
+          { kind: 'text', text: '合同有效期限 ' },
+          { kind: 'slot', text: '{{validFrom}}', minWidth: 120 },
+          { kind: 'text', text: ' 至 ' },
+          { kind: 'slot', text: '{{validTo}}', minWidth: 120 },
+          { kind: 'text', text: '，逾期自动失效。' }
+        ]
+      }
     case 'trade_meta':
       return { id, type, partyALabel: '卖方', partyAName: '{{sellerName}}', partyBLabel: '买方', partyBName: '{{buyerName}}', contractNo: '{{contractNo}}', signCity: '{{signCity}}', signDate: '{{signDate}}' }
     case 'trade_table':
@@ -2281,7 +2617,31 @@ function buildFullPrintHtml(): string {
   const bodyHtml = blocks.value
     .filter((b) => evaluateShowWhen(b.style?.showWhen))
     .map((b) => {
-      if (b.type === 'page_break') return `<div style="page-break-after:always;"></div>`
+      if (b.type === 'page_break') return `<div style="page-break-after:always;break-after:page;"></div>`
+      const wrapStart = `<div style="${b.style?.keepTogether !== false ? 'break-inside:avoid;page-break-inside:avoid;' : ''}${b.style?.pageBreakBefore ? 'break-before:page;page-break-before:always;' : ''}">`
+      const wrapEnd = `</div>`
+      if (b.type === 'row_container') {
+        const tds = (b.nestedCols || []).map((col) => `<td style="vertical-align:top;padding:8px 10px;${b.innerDivider ? 'border:1px solid #0f172a;' : 'border:none;'}">${(col.items || []).map((ch) => ch.kind === 'title' ? `<div style="font-weight:700;text-align:${ch.align || 'left'};margin-bottom:4px;">${resolve(ch.text)}</div>` : ch.kind === 'kv' ? `<div style="line-height:1.9;"><span>${resolve(ch.label)}</span><span style="${ch.underline ? 'border-bottom:1px solid #0f172a;padding:0 6px;' : ''}">${resolve(ch.text)}</span></div>` : `<div>${resolve(ch.text)}</div>`).join('')}</td>`).join('')
+        return `${wrapStart}<table style="width:100%;border-collapse:collapse;margin:10px 0;${b.outerBorder ? 'border:1px solid #0f172a;' : ''}"><tr>${tds}</tr></table>${wrapEnd}`
+      }
+      if (b.type === 'rich_grid_table') {
+        const trs = (b.gridRows || []).map((row) => `<tr style="break-inside:avoid;page-break-inside:avoid;">${row.map((c) => `<td colspan="${c.colspan || 1}" style="border:1px solid #0f172a;padding:6px 8px;text-align:${c.align || 'left'};font-weight:${c.bold ? 700 : 400};${c.bg ? `background:${c.bg};` : ''}">${resolve(c.text)}</td>`).join('')}</tr>`).join('')
+        return `${wrapStart}<div style="margin:12px 0;">${b.title ? `<div style="font-weight:600;margin-bottom:4px;">${resolve(b.title)}</div>` : ''}<table style="width:100%;border-collapse:collapse;font-size:13px;"><tbody>${trs}</tbody></table></div>${wrapEnd}`
+      }
+      if (b.type === 'inline_flow') {
+        const segs = (b.segments || []).map((s) => s.kind === 'slot' ? `<span style="display:inline-block;min-width:${s.minWidth || 90}px;border-bottom:1px solid #0f172a;text-align:center;padding:0 6px;">${resolve(s.text)}</span>` : `<span style="font-weight:${s.bold ? 700 : 400};">${resolve(s.text)}</span>`).join('')
+        return `${wrapStart}<div style="margin:8px 0;line-height:2;text-align:${b.style?.textAlign || 'left'};">${segs}</div>${wrapEnd}`
+      }
+      if (b.type === 'trade_meta') return `${wrapStart}<table style="width:100%;border:none;margin-bottom:12px;"><tr><td style="border:none;vertical-align:top;"><div><strong>${resolve(b.partyALabel || '卖方')}：</strong>${resolve(b.partyAName)}</div><div style="margin-top:14px;"><strong>${resolve(b.partyBLabel || '买方')}：</strong>${resolve(b.partyBName)}</div></td><td style="border:none;vertical-align:top;width:270px;"><div><strong>合同编号：</strong>${resolve(b.contractNo)}</div><div><strong>签订地点：</strong>${resolve(b.signCity)}</div><div><strong>签订时间：</strong>${resolve(b.signDate)}</div></td></tr></table>${wrapEnd}`
+      if (b.type === 'trade_table') {
+        const ths = (b.tableHeaders || []).map((h) => `<th style="border:1px solid #0f172a;padding:6px;text-align:center;">${resolve(h)}</th>`).join('')
+        const trs = (b.tableCells || []).map((r) => `<tr>${r.map((c) => `<td style="border:1px solid #0f172a;padding:6px;text-align:center;">${resolve(c)}</td>`).join('')}</tr>`).join('')
+        const sumRow = b.totalAmount ? `<tr><td style="border:1px solid #0f172a;padding:6px;text-align:center;font-weight:600;">总金额（人民币）</td><td colspan="${Math.max(1, (b.tableHeaders?.length || 2) - 1)}" style="border:1px solid #0f172a;padding:6px;text-align:center;font-weight:700;">￥${resolve(b.totalAmount)}</td></tr>` : ''
+        return `${wrapStart}<div style="margin:10px 0;">${b.title ? `<div style="font-weight:600;margin-bottom:4px;">${resolve(b.title)}</div>` : ''}<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr>${ths}</tr></thead><tbody>${trs}${sumRow}</tbody></table></div>${wrapEnd}`
+      }
+      if (b.type === 'underline_field') return `${wrapStart}<div style="display:flex;align-items:baseline;gap:8px;margin:6px 0;line-height:1.9;"><span style="white-space:nowrap;">${resolve(b.title)}</span><span style="flex:1;border-bottom:1px solid #0f172a;padding:0 6px;">${resolve(b.content)}</span></div>${wrapEnd}`
+      if (b.type === 'nested_clause') return `${wrapStart}<div style="margin:10px 0;"><div style="font-weight:600;margin-bottom:4px;">${resolve(b.title)}</div>${(b.subItems || []).map((s) => `<div style="padding-left:1.5em;border-bottom:1px solid #cbd5e1;padding-bottom:3px;margin:4px 0;">${resolve(s)}</div>`).join('')}</div>${wrapEnd}`
+      if (b.type === 'trade_signature') return `${wrapStart}<table style="width:100%;border-collapse:collapse;margin-top:16px;"><tr><th style="width:50%;border:1px solid #0f172a;padding:6px;text-align:center;">卖　　方</th><th style="width:50%;border:1px solid #0f172a;padding:6px;text-align:center;">买　　方</th></tr><tr><td style="border:1px solid #0f172a;padding:8px 10px;vertical-align:top;line-height:1.95;"><div>卖方（章）：${resolve(b.sellerName)}</div><div>住所：${resolve(b.sellerAddress)}</div><div>法定代表人：</div><div>业务联系人：</div><div>电话：</div><div>开户银行：${resolve(b.sellerBank)}</div><div>账号：${resolve(b.sellerAccount)}</div><div>邮政编码：</div></td><td style="border:1px solid #0f172a;padding:8px 10px;vertical-align:top;line-height:1.95;"><div>买方（章）：${resolve(b.buyerName)}</div><div>住所：${resolve(b.buyerAddress)}</div><div>法定代表人：</div><div>业务联系人：</div><div>电话：</div><div>开户银行：${resolve(b.buyerBank)}</div><div>账号：${resolve(b.buyerAccount)}</div><div>邮政编码：</div></td></tr></table><div style="text-align:right;margin-top:8px;">合同有效期限 <span style="display:inline-block;min-width:130px;text-align:center;border-bottom:1px solid #0f172a;">${resolve(b.validFrom)}</span> 至 <span style="display:inline-block;min-width:130px;text-align:center;border-bottom:1px solid #0f172a;">${resolve(b.validTo)}</span></div>${wrapEnd}`
       if (b.type === 'spacer') return `<div style="height:${b.spacerHeight || 28}px;"></div>`
       if (b.type === 'toc') return `<div style="border:1px solid #cbd5e1;padding:12px;margin:12px 0;"><strong>${resolve(b.title || '目录')}</strong><ol style="margin:6px 0 0;padding-left:20px;">${computedTocItems.value.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ol></div>`
       if (b.type === 'multi_col') return `<table style="width:100%;border-collapse:collapse;margin:12px 0;"><tr>${(b.colBoxes || []).map((c) => `<td style="border:1px solid #cbd5e1;padding:10px;vertical-align:top;"><strong>${resolve(c.title)}</strong><div style="margin-top:4px;white-space:pre-wrap;">${resolve(c.content)}</div></td>`).join('')}</tr></table>`
@@ -2305,7 +2665,7 @@ function buildFullPrintHtml(): string {
       return `<table style="width:100%;margin-top:36px;border:none;"><tr><td style="width:50%;border:none;vertical-align:top;"><strong>${resolve(b.partyALabel)}</strong><div style="margin-top:28px;">授权代表签字：__________________</div><div style="margin-top:10px;">日期：${resolve(b.signDate)}</div></td><td style="width:50%;border:none;vertical-align:top;"><strong>${resolve(b.partyBLabel)}</strong><div style="margin-top:28px;">授权代表签字：__________________</div><div style="margin-top:10px;">日期：${resolve(b.signDate)}</div></td></tr></table>`
     })
     .join('')
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><title>${escapeHtml(tplMeta.name)}</title><style>@page{size:A4 ${pageSettings.orientation};margin:18mm;@bottom-center{content:"第 " counter(page) " 页 / 共 " counter(pages) " 页";font-size:11px;color:#64748b;}}body{font-family:${effectiveFontFamily.value};color:#0f172a;padding:${pageSettings.padding}px;font-size:${pageSettings.fontSize}px;line-height:${pageSettings.lineHeight};}td{border:1px solid #94a3b8;padding:6px 8px;}@media print{body{padding:0;}}</style></head><body>${bodyHtml}</body></html>`
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><title>${escapeHtml(tplMeta.name)}</title><style>@page{size:A4 ${pageSettings.orientation};margin:16mm;@bottom-center{content:"第 " counter(page) " 页 / 共 " counter(pages) " 页";font-size:11px;color:#64748b;}}body{font-family:${effectiveFontFamily.value};color:#0f172a;padding:${pageSettings.padding}px;font-size:${pageSettings.fontSize}px;line-height:${pageSettings.lineHeight};}thead{display:table-header-group;}tr,table{break-inside:avoid;page-break-inside:avoid;}h1,h2,h3{break-after:avoid;page-break-after:avoid;}td{border:1px solid #94a3b8;padding:6px 8px;}@media print{body{padding:0;}}</style></head><body>${bodyHtml}</body></html>`
 }
 
 function downloadBlob(content: string, filename: string, mime: string) {
@@ -2437,6 +2797,29 @@ onBeforeUnmount(() => {
 .cb-valid-line { display: inline-block; min-width: 130px; text-align: center; border-bottom: 1px solid #0f172a; }
 .cs-compose-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; }
 .cs-compose-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }
+.cs-keep-badge { font-size: 10px; background: #ecfdf5; color: #047857; padding: 1px 5px; border-radius: 4px; }
+.cs-warn-badge { font-size: 10px; background: #fff7ed; color: #c2410c; border: 1px solid #fdba74; padding: 1px 6px; border-radius: 4px; font-weight: 600; }
+.cs-block-wrap.is-straddling { border: 1.5px dashed #f97316 !important; background: rgba(255, 247, 237, 0.55) !important; }
+.cs-block-wrap.is-page-break-before { border-top: 2.5px dashed #0052d9; }
+.cb-row-container { display: grid; gap: 0; }
+.cb-row-container.has-outer-border { border: 1px solid #0f172a; }
+.cb-row-col { padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.cb-row-container.has-inner-divider .cb-row-col + .cb-row-col { border-left: 1px solid #0f172a; }
+.cb-na-title { font-weight: 700; margin-bottom: 4px; font-size: 14px; }
+.cb-na-kv { display: flex; align-items: baseline; gap: 4px; line-height: 1.85; font-size: 13px; }
+.cb-na-k { white-space: nowrap; }
+.cb-na-v.is-underline { flex: 1; border-bottom: 1px solid #0f172a; padding: 0 6px; min-height: 20px; }
+.cb-na-line { border: none; border-top: 1px solid #cbd5e1; margin: 4px 0; }
+.cb-rich-grid-tbl td { border-color: #0f172a; }
+.cb-inline-flow { line-height: 2; font-size: 13.5px; }
+.cb-inline-slot { display: inline-block; border-bottom: 1px solid #0f172a; text-align: center; padding: 0 6px; margin: 0 3px; }
+.cs-sub-atom-edit { border: 1px dashed #cbd5e1; border-radius: 5px; padding: 6px; background: #fff; margin-top: 4px; }
+.cs-sub-atom-ops { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+.cs-studio-intro { font-size: 12.5px; color: #334155; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; line-height: 1.5; }
+.cs-studio-bar, .cs-studio-atoms-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; }
+.cs-studio-preview { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; max-height: 300px; overflow-y: auto; background: #f8fafc; }
+.cs-studio-item { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+.cs-studio-item-desc { font-size: 12px; color: #475569; margin-top: 4px; }
 .cs-palette-info { display: flex; flex-direction: column; }
 .cs-palette-info strong { font-size: 12px; color: #0f172a; }
 .cs-palette-info span { font-size: 10.5px; color: #64748b; }
