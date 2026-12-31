@@ -27,6 +27,7 @@
         <t-switch v-model="autoRefresh" size="small" />
         <span class="bi-auto-label">自动刷新</span>
         <t-button size="small" variant="outline" :loading="loading" @click="loadOverview">刷新</t-button>
+        <t-button size="small" variant="outline" :loading="exportingImg" @click="exportDashboardPng">📸 导出汇报图</t-button>
         <t-button size="small" variant="outline" @click="toggleFullscreen">
           {{ isFullscreen ? '退出全屏' : '⛶ 全屏大屏' }}
         </t-button>
@@ -92,8 +93,8 @@
         </div>
         <div class="bi-kpi-num tabular-nums">{{ kpis.aiQueryCount }}</div>
         <div class="bi-kpi-foot">
-          <span class="bi-chip">RAG + Flow Copilot</span>
-          <span class="bi-link-mini" @click="router.push('/chat')">去问答 →</span>
+          <span class="bi-chip">RAG · Copilot</span>
+          <span class="bi-link-mini" @click="router.push('/chat')">问答 →</span>
         </div>
       </div>
 
@@ -202,6 +203,31 @@
       </div>
     </section>
 
+    <!-- 3.5 第三排：组织部门规模 + 知识库分类南丁格尔玫瑰图 -->
+    <section class="bi-grid-2">
+      <div class="bi-card">
+        <div class="bi-card-head">
+          <div>
+            <h3>组织部门人员规模分布</h3>
+            <span>点击柱体可联动 AI 问数下钻明细</span>
+          </div>
+          <span class="bi-tag-blue">组织架构</span>
+        </div>
+        <div ref="deptChartRef" class="bi-chart-box" />
+      </div>
+
+      <div class="bi-card">
+        <div class="bi-card-head">
+          <div>
+            <h3>企业知识库分类资产占比</h3>
+            <span>南丁格尔玫瑰图 · RAG 制度覆盖分布</span>
+          </div>
+          <span class="bi-tag-blue">知识资产</span>
+        </div>
+        <div ref="kbChartRef" class="bi-chart-box" />
+      </div>
+    </section>
+
     <!-- 4. 用户通过 AI 智能问数「固定到看板」的自定义图表区 -->
     <section v-if="pinnedCharts.length > 0" class="bi-pinned-section">
       <div class="bi-section-title">
@@ -258,6 +284,13 @@
         </button>
       </div>
 
+      <div v-if="aiHistory.length > 0" class="bi-ai-history">
+        <span class="bi-preset-label">最近问数：</span>
+        <button v-for="(h, hi) in aiHistory" :key="hi" type="button" class="bi-history-chip" @click="askPreset(h)">
+          🕒 {{ h.length > 18 ? h.slice(0, 18) + '…' : h }}
+        </button>
+      </div>
+
       <div v-if="aiResult" class="bi-ai-result">
         <div class="bi-ai-insight-bar">
           <div class="bi-ai-insight-text">
@@ -270,6 +303,7 @@
               <t-radio-button value="pie">饼图</t-radio-button>
               <t-radio-button value="table">数据表</t-radio-button>
             </t-radio-group>
+            <t-button size="small" variant="outline" @click="exportAiCsv">⬇ 导出 CSV</t-button>
             <t-button v-if="aiChartMode !== 'table'" size="small" theme="primary" variant="outline" @click="pinCurrentAiChart">
               📌 固定到看板
             </t-button>
@@ -307,6 +341,7 @@ import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import * as echarts from 'echarts'
+import html2canvas from 'html2canvas'
 import request, { type ApiResult } from '@/api/request'
 
 const router = useRouter()
@@ -318,9 +353,12 @@ const statusChartRef = ref<HTMLElement | null>(null)
 const radarChartRef = ref<HTMLElement | null>(null)
 const contractChartRef = ref<HTMLElement | null>(null)
 const trendChartRef = ref<HTMLElement | null>(null)
+const deptChartRef = ref<HTMLElement | null>(null)
+const kbChartRef = ref<HTMLElement | null>(null)
 const aiChartRef = ref<HTMLElement | null>(null)
 
 const loading = ref(false)
+const exportingImg = ref(false)
 const days = ref(30)
 const autoRefresh = ref(false)
 const isFullscreen = ref(false)
@@ -348,6 +386,7 @@ const aiQuestion = ref('')
 const aiLoading = ref(false)
 const aiResult = ref<any>(null)
 const aiChartMode = ref<'bar' | 'line' | 'pie' | 'table'>('bar')
+const aiHistory = ref<string[]>([])
 
 const presetQuestions = [
   '按业务类型统计 OA 审批总金额并画柱状图',
@@ -423,8 +462,8 @@ function renderAllOverviewCharts() {
     const counts = list.length ? list.map((x) => Number(x.cnt || 0)) : [0]
     bizChart.setOption({
       tooltip: { trigger: 'axis', backgroundColor: 'rgba(255,255,255,0.96)', borderColor: '#bae6fd', textStyle: { color: '#0c4a6e' } },
-      legend: { top: 0, right: 8, textStyle: { color: '#475569', fontSize: 11 } },
-      grid: { left: 52, right: 44, top: 32, bottom: 26 },
+      legend: { top: 2, left: 'center', textStyle: { color: '#475569', fontSize: 11 } },
+      grid: { left: 52, right: 44, top: 44, bottom: 24 },
       xAxis: { type: 'category', data: names, axisLine: { lineStyle: { color: '#bae6fd' } }, axisLabel: { color: '#334155', fontSize: 11 } },
       yAxis: [
         { type: 'value', name: '金额(¥)', nameTextStyle: { color: '#64748b', fontSize: 10 }, splitLine: { lineStyle: { color: '#e0f2fe', type: 'dashed' } }, axisLabel: { color: '#64748b', fontSize: 10 } },
@@ -456,26 +495,43 @@ function renderAllOverviewCharts() {
         }
       ]
     })
+    bizChart.off('click')
+    bizChart.on('click', (params: any) => {
+      if (params?.name && params.name !== '暂无数据') {
+        scrollToAiPanel()
+        askPreset(`查看 ${params.name} 相关的 OA 审批明细`)
+      }
+    })
   }
 
-  // 2. 审批状态环形玫瑰图
+  // 2. 审批状态环形图（居中总数 + 底部图例防标签截断）
   const statusChart = getOrInitChart(statusChartRef.value)
   if (statusChart) {
     const list: any[] = d.statusStats || []
     const pieData = list.length
       ? list.map((x) => ({ name: statusLabel(x.name), value: Number(x.value || 0) }))
       : [{ name: '暂无单据', value: 1 }]
+    const totalCnt = list.reduce((s, x) => s + Number(x.value || 0), 0)
     statusChart.setOption({
       color: SKY_PALETTE,
       tooltip: { trigger: 'item', formatter: '{b}: {c} 单 ({d}%)', backgroundColor: 'rgba(255,255,255,0.96)', borderColor: '#bae6fd', textStyle: { color: '#0c4a6e' } },
-      legend: { bottom: 0, textStyle: { color: '#475569', fontSize: 11 } },
+      legend: { bottom: 2, textStyle: { color: '#475569', fontSize: 11 } },
+      title: {
+        text: `${totalCnt}`,
+        subtext: '总单量',
+        left: 'center',
+        top: '36%',
+        textStyle: { fontSize: 22, fontWeight: 800, color: '#0c4a6e' },
+        subtextStyle: { fontSize: 11, color: '#64748b' }
+      },
       series: [
         {
           type: 'pie',
-          radius: ['44%', '72%'],
-          center: ['50%', '45%'],
+          radius: ['46%', '68%'],
+          center: ['50%', '44%'],
           itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
-          label: { show: true, formatter: '{b}\n{d}%', color: '#1e293b', fontSize: 11 },
+          label: { show: true, position: 'outside', formatter: '{d}%', color: '#0369a1', fontSize: 11, fontWeight: 600 },
+          labelLine: { length: 8, length2: 6 },
           data: pieData
         }
       ]
@@ -587,6 +643,55 @@ function renderAllOverviewCharts() {
       ]
     })
   }
+
+  // 6. 组织部门人员规模渐变柱状图
+  const deptChart = getOrInitChart(deptChartRef.value)
+  if (deptChart) {
+    const list: any[] = d.deptStats || []
+    deptChart.setOption({
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, backgroundColor: 'rgba(255,255,255,0.96)', borderColor: '#bae6fd' },
+      grid: { left: 42, right: 20, top: 24, bottom: 28 },
+      xAxis: { type: 'category', data: list.map((x) => x.name), axisLine: { lineStyle: { color: '#bae6fd' } }, axisLabel: { color: '#1e293b', fontSize: 11 } },
+      yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#e0f2fe', type: 'dashed' } }, axisLabel: { color: '#64748b', fontSize: 10.5 } },
+      series: [{
+        name: '成员数',
+        type: 'bar',
+        barMaxWidth: 34,
+        data: list.map((x) => Number(x.user_count || 0)),
+        label: { show: true, position: 'top', color: '#0284c7', fontWeight: 700, fontSize: 11 },
+        itemStyle: {
+          borderRadius: [6, 6, 0, 0],
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: '#0284c7' }, { offset: 1, color: '#93c5fd' }])
+        }
+      }]
+    })
+    deptChart.off('click')
+    deptChart.on('click', () => {
+      scrollToAiPanel()
+      askPreset('按部门统计人员规模分布')
+    })
+  }
+
+  // 7. 企业知识库分类南丁格尔玫瑰图
+  const kbChart = getOrInitChart(kbChartRef.value)
+  if (kbChart) {
+    const list: any[] = d.kbCategoryStats || []
+    const roseData = list.length ? list.map((x) => ({ name: x.name, value: Number(x.value || 0) })) : [{ name: '通用制度', value: 1 }]
+    kbChart.setOption({
+      color: SKY_PALETTE,
+      tooltip: { trigger: 'item', formatter: '{b}: {c} 篇 ({d}%)', backgroundColor: 'rgba(255,255,255,0.96)', borderColor: '#bae6fd' },
+      legend: { bottom: 2, textStyle: { color: '#475569', fontSize: 11 } },
+      series: [{
+        type: 'pie',
+        roseType: 'area',
+        radius: ['22%', '68%'],
+        center: ['50%', '44%'],
+        itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
+        label: { show: true, formatter: '{b} ({c})', color: '#0c4a6e', fontSize: 11 },
+        data: roseData
+      }]
+    })
+  }
 }
 
 function buildDynamicChartOption(mode: 'bar' | 'line' | 'pie', columns: string[], rows: Record<string, any>[]) {
@@ -684,13 +789,52 @@ async function runAiQuery() {
   }
   aiLoading.value = true
   try {
-    const { data } = await request.post<ApiResult<any>>('/bi/ai-query', { question: aiQuestion.value.trim() })
+    const q = aiQuestion.value.trim()
+    const { data } = await request.post<ApiResult<any>>('/bi/ai-query', { question: q })
     aiResult.value = data.data
+    if (!aiHistory.value.includes(q)) {
+      aiHistory.value.unshift(q)
+      if (aiHistory.value.length > 6) aiHistory.value.pop()
+    }
     const rec = String(data.data?.chartType || 'bar')
     aiChartMode.value = (['bar', 'line', 'pie', 'table'].includes(rec) ? rec : 'bar') as any
     await renderAiChart()
   } finally {
     aiLoading.value = false
+  }
+}
+
+function exportAiCsv() {
+  if (!aiResult.value?.rows?.length) return
+  const cols: string[] = aiResult.value.columns || []
+  const escapeCsv = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const lines = [
+    cols.map(escapeCsv).join(','),
+    ...aiResult.value.rows.map((r: any) => cols.map((c) => escapeCsv(r[c])).join(','))
+  ]
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${(aiResult.value.title || 'bi-query').replace(/[\\/:*?"<>|]/g, '_')}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+  MessagePlugin.success('已导出 CSV 数据明细表')
+}
+
+async function exportDashboardPng() {
+  if (!biRootRef.value) return
+  exportingImg.value = true
+  try {
+    const canvas = await html2canvas(biRootRef.value, { scale: 1.5, useCORS: true, backgroundColor: '#eef6ff' })
+    const url = canvas.toDataURL('image/png')
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `YoosooRAG-BI驾驶舱-${new Date().toISOString().slice(0, 10)}.png`
+    a.click()
+    MessagePlugin.success('已导出高清 BI 经营驾驶舱汇报图 (.png)')
+  } finally {
+    exportingImg.value = false
   }
 }
 
@@ -870,9 +1014,9 @@ onBeforeUnmount(() => {
 .bi-kpi-icon { font-size: 16px; }
 .bi-kpi-num { font-size: 24px; font-weight: 800; color: #0c4a6e; line-height: 1.15; }
 .bi-kpi-num small { font-size: 12px; font-weight: 600; opacity: 0.78; }
-.bi-kpi-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 2px; font-size: 11px; }
-.bi-chip { background: #e0f2fe; color: #0369a1; padding: 2px 7px; border-radius: 999px; font-weight: 500; }
-.bi-link-mini { color: #0284c7; cursor: pointer; font-weight: 600; }
+.bi-kpi-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 2px; font-size: 11px; white-space: nowrap; }
+.bi-chip { background: #e0f2fe; color: #0369a1; padding: 2px 7px; border-radius: 999px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.bi-link-mini { color: #0284c7; cursor: pointer; font-weight: 600; flex-shrink: 0; }
 .bi-link-mini:hover { text-decoration: underline; }
 
 .bi-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
@@ -940,6 +1084,9 @@ onBeforeUnmount(() => {
   border-radius: 999px; padding: 4px 12px; font-size: 12px; cursor: pointer; transition: all 0.15s;
 }
 .bi-preset-chip:hover { background: #0284c7; color: #fff; border-color: #0284c7; }
+.bi-ai-history { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.bi-history-chip { border: 1px dashed #93c5fd; background: #f8fbff; color: #1e40af; border-radius: 6px; padding: 2px 9px; font-size: 11.5px; cursor: pointer; }
+.bi-history-chip:hover { background: #dbeafe; }
 
 .bi-ai-result {
   margin-top: 14px; background: #ffffff; border: 1px solid #bae6fd;
