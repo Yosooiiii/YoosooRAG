@@ -9,7 +9,7 @@
           v-model="selectedId"
           size="small"
           filterable
-          style="width: 164px"
+          style="width: 196px"
           placeholder="切换合同模板"
           @change="onSelectTemplate"
         >
@@ -19,7 +19,7 @@
           <template #icon><AddIcon /></template>
           新建
         </t-button>
-        <t-dropdown :options="toolsDropdownOptions" @click="onToolsClick">
+        <t-dropdown :options="toolsDropdownOptions" :min-column-width="210" :max-column-width="280" @click="onToolsClick">
           <t-button size="small" variant="outline">工具 ▾</t-button>
         </t-dropdown>
         <t-button size="small" variant="text" class="cs-undo-btn" :disabled="undoStack.length === 0" title="撤销 (Ctrl+Z)" @click="undo">↶</t-button>
@@ -48,7 +48,7 @@
           <t-option :value="1.15" label="115%" />
         </t-select>
         <t-button size="small" theme="warning" variant="outline" :loading="reviewing" @click="runAiRiskReview">🛡️ 体检</t-button>
-        <t-dropdown :options="exportOptions" @click="onExportClick">
+        <t-dropdown :options="exportOptions" :min-column-width="210" :max-column-width="280" @click="onExportClick">
           <t-button size="small" variant="outline" :loading="exportingPdf">
             <template #icon><PrintIcon /></template>
             导出PDF

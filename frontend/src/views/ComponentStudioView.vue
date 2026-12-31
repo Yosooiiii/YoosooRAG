@@ -11,7 +11,7 @@
           v-model="selectedCompId"
           size="small"
           filterable
-          style="width: 200px"
+          style="width: 224px"
           placeholder="选择已保存组件"
           @change="onSelectComponent"
         >
@@ -26,11 +26,11 @@
           <template #icon><AddIcon /></template>
           新建
         </t-button>
-        <t-button v-if="compMeta.id" size="small" variant="text" @click="cloneCurrent">克隆</t-button>
+        <t-dropdown :options="compMoreOptions" :min-column-width="180" :max-column-width="240" @click="onCompMoreClick">
+          <t-button size="small" variant="outline">更多 ▾</t-button>
+        </t-dropdown>
         <t-button size="small" variant="text" :disabled="undoStack.length === 0" title="撤销 (Ctrl+Z)" @click="undo">↶</t-button>
         <t-button size="small" variant="text" :disabled="redoStack.length === 0" title="重做 (Ctrl+Y)" @click="redo">↷</t-button>
-        <t-button size="small" variant="text" title="导出组件 JSON" @click="exportCompJson">导出JSON</t-button>
-        <t-button size="small" variant="text" title="导入组件 JSON" @click="compJsonInputRef?.click()">导入JSON</t-button>
       </div>
 
       <div class="comp-topbar-right">
@@ -521,6 +521,18 @@ let dragBlkIdx: number | null = null
 const selectedBlock = computed(() =>
   selectedIdx.value >= 0 && selectedIdx.value < blocks.value.length ? blocks.value[selectedIdx.value] : null
 )
+
+const compMoreOptions = computed(() => [
+  ...(compMeta.id ? [{ content: '📄 克隆当前组件副本', value: 'clone' }] : []),
+  { content: '📦 导出组件 JSON 备份', value: 'export_json' },
+  { content: '📂 导入组件 JSON 备份', value: 'import_json' }
+])
+
+function onCompMoreClick(item: any) {
+  if (item?.value === 'clone') cloneCurrent()
+  else if (item?.value === 'export_json') exportCompJson()
+  else if (item?.value === 'import_json') compJsonInputRef.value?.click()
+}
 
 const detectedVars = computed(() => {
   const raw = JSON.stringify(blocks.value)
