@@ -3,15 +3,16 @@
     <!-- 顶部栏 -->
     <header class="comp-topbar">
       <div class="comp-topbar-left">
+        <t-button size="small" variant="text" :title="leftCollapsed ? '展开左侧原子面板' : '收起左侧原子面板'" @click="leftCollapsed = !leftCollapsed">◧</t-button>
         <t-button size="small" theme="primary" variant="outline" @click="manageVisible = true">
-          📦 组件库管理 ({{ components.length }})
+          📦 组件库 ({{ components.length }})
         </t-button>
         <t-select
           v-model="selectedCompId"
           size="small"
           filterable
-          style="width: 240px"
-          placeholder="选择已保存的自定义组件"
+          style="width: 200px"
+          placeholder="选择已保存组件"
           @change="onSelectComponent"
         >
           <t-option
@@ -23,30 +24,37 @@
         </t-select>
         <t-button size="small" variant="outline" @click="createBlankComponent">
           <template #icon><AddIcon /></template>
-          新建组件
+          新建
         </t-button>
-        <t-button v-if="compMeta.id" size="small" variant="outline" @click="cloneCurrent">克隆副本</t-button>
-        <t-button size="small" variant="text" :disabled="undoStack.length === 0" @click="undo">↶ 撤销</t-button>
-        <t-button size="small" variant="text" :disabled="redoStack.length === 0" @click="redo">↷ 重做</t-button>
+        <t-button v-if="compMeta.id" size="small" variant="text" @click="cloneCurrent">克隆</t-button>
+        <t-button size="small" variant="text" :disabled="undoStack.length === 0" title="撤销" @click="undo">↶</t-button>
+        <t-button size="small" variant="text" :disabled="redoStack.length === 0" title="重做" @click="redo">↷</t-button>
       </div>
 
       <div class="comp-topbar-right">
+        <t-select v-model="canvasZoom" size="small" style="width: 78px">
+          <t-option value="auto" label="自适应" />
+          <t-option :value="0.75" label="75%" />
+          <t-option :value="0.9" label="90%" />
+          <t-option :value="1" label="100%" />
+        </t-select>
         <t-button size="small" variant="outline" @click="router.push('/contract-studio')">
-          去合同画板使用 →
+          合同画板 →
         </t-button>
         <t-popconfirm v-if="compMeta.id" content="确认删除该自定义组件？" @confirm="deleteCurrent">
           <t-button size="small" theme="danger" variant="text">删除</t-button>
         </t-popconfirm>
         <t-button size="small" theme="primary" :loading="saving" @click="saveComponent">
           <template #icon><SaveIcon /></template>
-          保存到组件库{{ isDirty ? '*' : '' }}
+          保存{{ isDirty ? '*' : '' }}
         </t-button>
+        <t-button size="small" variant="text" :title="rightCollapsed ? '展开右侧属性面板' : '收起右侧属性面板'" @click="rightCollapsed = !rightCollapsed">◨</t-button>
       </div>
     </header>
 
-    <div class="comp-body">
+    <div class="comp-body" :style="{ gridTemplateColumns: bodyGridCols }">
       <!-- 左侧：最细粒度底层原子面板 + 组件元信息 -->
-      <aside class="comp-left">
+      <aside v-show="!leftCollapsed" class="comp-left">
         <div class="comp-panel-title">最细粒度底层原子（拖拽或点击拼装）</div>
         <div class="comp-atom-list">
           <div
@@ -98,9 +106,23 @@
         </t-form>
       </aside>
 
-      <!-- 中间：所见即所得组件画布 -->
-      <main class="comp-canvas-wrap" @dragover.prevent @drop="onCanvasDrop">
-        <div class="comp-canvas-card">
+      <!-- 中间：所见即所得组件画布（自动适配 A4 794px 宽度，零裁切） -->
+      <main ref="canvasWrapRef" class="comp-canvas-wrap" @dragover.prevent @drop="onCanvasDrop">
+        <div
+          class="comp-canvas-stage"
+          :style="{
+            width: `${Math.ceil(794 * effectiveZoom)}px`,
+            height: `${Math.ceil(cardNaturalHeight * effectiveZoom)}px`
+          }"
+        >
+        <div
+          ref="canvasCardRef"
+          class="comp-canvas-card"
+          :style="{
+            transform: `scale(${effectiveZoom})`,
+            transformOrigin: 'top left'
+          }"
+        >
           <div class="comp-canvas-banner">
             <span>{{ compMeta.icon }} <strong>{{ compMeta.name || '未命名自定义组件' }}</strong></span>
             <t-tag size="small" variant="light" theme="success">保存后立即同步至「可视化合同画板」左侧组件库</t-tag>
@@ -202,10 +224,11 @@
             </div>
           </div>
         </div>
+        </div>
       </main>
 
       <!-- 右侧：原子精细属性配置 -->
-      <aside class="comp-right">
+      <aside v-show="!rightCollapsed" class="comp-right">
         <div class="comp-panel-title">原子结构与排版属性</div>
         <template v-if="selectedBlock">
           <t-form label-align="top" size="small">
@@ -260,9 +283,9 @@
                 </div>
                 <div v-for="(cell, cIdx) in row" :key="cIdx" class="comp-sub-atom">
                   <t-input v-model="cell.text" size="small" placeholder="文字或 {{变量}}" />
-                  <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px">
-                    <span style="font-size: 11px">跨列:</span>
-                    <t-input-number v-model="cell.colspan" :min="1" :max="12" size="small" theme="normal" style="width: 60px" />
+                  <div style="display: flex; align-items: center; gap: 5px; margin-top: 4px; flex-wrap: nowrap">
+                    <span style="font-size: 11px; white-space: nowrap; flex-shrink: 0">跨列:</span>
+                    <t-input-number v-model="cell.colspan" :min="1" :max="12" size="small" theme="normal" style="width: 52px" />
                     <t-checkbox v-model="cell.bold">粗</t-checkbox>
                     <t-select v-model="cell.align" size="small" style="width: 64px">
                       <t-option value="left" label="左" />
@@ -374,7 +397,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { AddIcon, SaveIcon } from 'tdesign-icons-vue-next'
@@ -417,6 +440,27 @@ const isDirty = ref(false)
 const manageVisible = ref(false)
 const libSearch = ref('')
 const libCat = ref('')
+const leftCollapsed = ref(false)
+const rightCollapsed = ref(false)
+const canvasZoom = ref<'auto' | number>('auto')
+const canvasWrapRef = ref<HTMLElement | null>(null)
+const canvasCardRef = ref<HTMLElement | null>(null)
+const canvasWrapWidth = ref(840)
+const cardNaturalHeight = ref(560)
+let wrapResizeObserver: ResizeObserver | null = null
+let cardResizeObserver: ResizeObserver | null = null
+
+const bodyGridCols = computed(() => {
+  const left = leftCollapsed.value ? '' : '232px '
+  const right = rightCollapsed.value ? '' : ' 288px'
+  return `${left}minmax(0, 1fr)${right}`
+})
+
+const effectiveZoom = computed(() => {
+  if (canvasZoom.value !== 'auto') return Number(canvasZoom.value) || 1
+  const avail = Math.max(320, canvasWrapWidth.value - 32)
+  return Math.max(0.45, Math.min(1, avail / 794))
+})
 
 const compMeta = reactive({
   id: null as number | null,
@@ -685,15 +729,36 @@ async function deleteById(id: number) {
   await loadAll()
 }
 
-onMounted(loadAll)
+onMounted(() => {
+  loadAll()
+  if (typeof ResizeObserver !== 'undefined') {
+    wrapResizeObserver = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        if (e.contentRect.width > 0) canvasWrapWidth.value = e.contentRect.width
+      }
+    })
+    if (canvasWrapRef.value) wrapResizeObserver.observe(canvasWrapRef.value)
+    cardResizeObserver = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        if (e.contentRect.height > 0) cardNaturalHeight.value = Math.max(520, Math.ceil(e.contentRect.height))
+      }
+    })
+    if (canvasCardRef.value) cardResizeObserver.observe(canvasCardRef.value)
+  }
+})
+
+onBeforeUnmount(() => {
+  wrapResizeObserver?.disconnect()
+  cardResizeObserver?.disconnect()
+})
 </script>
 
 <style scoped>
-.comp-shell { display: flex; flex-direction: column; height: calc(100vh - 56px); background: #e2e8f0; }
-.comp-topbar { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; background: #fff; border-bottom: 1px solid #cbd5e1; gap: 8px; flex-wrap: wrap; }
-.comp-topbar-left, .comp-topbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.comp-body { flex: 1; display: grid; grid-template-columns: 268px 1fr 324px; overflow: hidden; }
-.comp-left, .comp-right { background: #fff; padding: 12px; overflow-y: auto; }
+.comp-shell { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: #e2e8f0; }
+.comp-topbar { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; min-height: 46px; background: #fff; border-bottom: 1px solid #cbd5e1; gap: 8px; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; }
+.comp-topbar-left, .comp-topbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
+.comp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr) 288px; overflow: hidden; }
+.comp-left, .comp-right { background: #fff; padding: 10px 12px; overflow-y: auto; overflow-x: hidden; min-width: 0; box-sizing: border-box; }
 .comp-left { border-right: 1px solid #cbd5e1; }
 .comp-right { border-left: 1px solid #cbd5e1; }
 .comp-panel-title { font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 10px; }
@@ -705,8 +770,9 @@ onMounted(loadAll)
 .comp-atom-info { display: flex; flex-direction: column; }
 .comp-atom-info strong { font-size: 12px; color: #0f172a; }
 .comp-atom-info span { font-size: 10.5px; color: #64748b; }
-.comp-canvas-wrap { overflow-y: auto; padding: 24px; display: flex; justify-content: center; align-items: flex-start; }
-.comp-canvas-card { width: 794px; min-height: 520px; background: #fff; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12); padding: 28px 36px; border-radius: 8px; font-family: 'Songti SC', 'SimSun', serif; color: #0f172a; }
+.comp-canvas-wrap { display: block; overflow: auto; padding: 16px; min-width: 0; min-height: 0; }
+.comp-canvas-stage { margin: 0 auto; position: relative; }
+.comp-canvas-card { width: 794px; min-width: 794px; min-height: 520px; box-sizing: border-box; background: #fff; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12); padding: 28px 36px; border-radius: 8px; font-family: 'Songti SC', 'SimSun', serif; color: #0f172a; }
 .comp-canvas-banner { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px dashed #cbd5e1; font-family: system-ui, sans-serif; font-size: 13px; }
 .comp-empty-drop { border: 2px dashed #cbd5e1; border-radius: 10px; padding: 60px 20px; text-align: center; color: #64748b; font-family: system-ui, sans-serif; font-size: 13px; }
 .comp-blk-wrap { padding: 8px 10px; margin-bottom: 10px; border: 1px solid transparent; border-radius: 6px; transition: all 0.15s; }
@@ -734,7 +800,8 @@ onMounted(loadAll)
 .cb-underline-row { display: flex; align-items: baseline; gap: 8px; line-height: 1.9; font-size: 13.5px; }
 .cb-ul-label { white-space: nowrap; }
 .cb-ul-val { flex: 1; border-bottom: 1px solid #0f172a; padding: 0 6px; min-height: 22px; }
-.comp-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.comp-row-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.comp-row-2 > * { min-width: 0; box-sizing: border-box; }
 .comp-rows-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
 .comp-card-sub { border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; background: #f8fafc; margin-bottom: 8px; }
 .comp-sub-atom { border: 1px dashed #cbd5e1; border-radius: 5px; padding: 6px; background: #fff; margin-top: 5px; }

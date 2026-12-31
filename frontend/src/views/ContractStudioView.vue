@@ -1,20 +1,16 @@
 <template>
   <div class="cs-shell" :class="{ 'is-immersive': immersivePreview }">
-    <!-- 顶部主工具栏 -->
+    <!-- 顶部主工具栏（单行紧凑防折行） -->
     <header class="cs-topbar">
       <div class="cs-topbar-left">
-        <t-button size="small" variant="outline" @click="router.push('/contracts')">
-          ← 合同管理
-        </t-button>
-        <t-button size="small" theme="primary" variant="outline" @click="libraryVisible = true">
-          📋 模板库 ({{ templates.length }})
-        </t-button>
+        <t-button size="small" variant="outline" @click="router.push('/contracts')">← 管理</t-button>
+        <t-button v-show="!immersivePreview" size="small" variant="text" :title="leftCollapsed ? '展开左侧组件库' : '收起左侧组件库'" @click="leftCollapsed = !leftCollapsed">◧</t-button>
         <t-select
           v-model="selectedId"
           size="small"
           filterable
-          style="width: 196px"
-          placeholder="快速切换模板"
+          style="width: 164px"
+          placeholder="切换合同模板"
           @change="onSelectTemplate"
         >
           <t-option v-for="t in templates" :key="t.id" :value="t.id" :label="`${t.name}${t.isBuiltin ? ' [内置]' : ''}`" />
@@ -23,21 +19,11 @@
           <template #icon><AddIcon /></template>
           新建
         </t-button>
-        <t-button size="small" variant="outline" title="前往独立「原子组件工坊」设计并管理可复用自定义组件" @click="router.push('/component-studio')">
-          🧩 原子组件工坊
-        </t-button>
-        <t-button size="small" variant="text" title="检测哪些组件跨越 A4 页边界，打印时自动整体顺延防截断" @click="scanPageBreakRisks">
-          📄 防跨页检测
-        </t-button>
-        <t-button v-if="tplMeta.id" size="small" variant="text" @click="router.push(`/contract-view/${tplMeta.id}`)">
-          🔗 业务预览页
-        </t-button>
-        <t-button size="small" variant="text" :disabled="undoStack.length === 0" title="撤销 (Ctrl+Z)" @click="undo">↶</t-button>
-        <t-button size="small" variant="text" :disabled="redoStack.length === 0" title="重做 (Ctrl+Y)" @click="redo">↷</t-button>
-        <t-button size="small" variant="text" title="自动重排条款编号" @click="autoNumberClauses">① 重排编号</t-button>
-        <t-button size="small" variant="text" title="自动扫描画布内所有 {{变量}}" @click="extractVariablesFromCanvas">⚡ 提取变量</t-button>
-        <t-button size="small" variant="text" title="全局查找与替换" @click="findReplaceVisible = true">🔍 查找替换</t-button>
-        <t-button size="small" variant="text" title="一键表单填数模式（给业务员快速填合同）" @click="quickFillVisible = true">📝 快速填数</t-button>
+        <t-dropdown :options="toolsDropdownOptions" @click="onToolsClick">
+          <t-button size="small" variant="outline">工具 ▾</t-button>
+        </t-dropdown>
+        <t-button size="small" variant="text" class="cs-undo-btn" :disabled="undoStack.length === 0" title="撤销 (Ctrl+Z)" @click="undo">↶</t-button>
+        <t-button size="small" variant="text" class="cs-undo-btn" :disabled="redoStack.length === 0" title="重做 (Ctrl+Y)" @click="redo">↷</t-button>
         <t-button
           v-if="unfilledVars.length > 0"
           size="small"
@@ -45,47 +31,45 @@
           variant="light"
           @click="quickFillVisible = true"
         >
-          ⚠ {{ unfilledVars.length }} 项待填
+          ⚠ {{ unfilledVars.length }}待填
         </t-button>
       </div>
 
       <div class="cs-topbar-right">
         <t-radio-group v-model="viewMode" variant="default-filled" size="small">
-          <t-radio-button value="design">拖拽设计</t-radio-button>
-          <t-radio-button value="preview">变量预览</t-radio-button>
+          <t-radio-button value="design">设计</t-radio-button>
+          <t-radio-button value="preview">预览</t-radio-button>
         </t-radio-group>
-        <t-button size="small" variant="outline" @click="immersivePreview = !immersivePreview">
-          {{ immersivePreview ? '退出沉浸校对' : '沉浸校对' }}
-        </t-button>
-        <t-select v-model="canvasZoom" size="small" style="width: 74px">
+        <t-select v-model="canvasZoom" size="small" style="width: 78px">
+          <t-option value="auto" label="自适应" />
           <t-option :value="0.75" label="75%" />
           <t-option :value="0.9" label="90%" />
           <t-option :value="1" label="100%" />
           <t-option :value="1.15" label="115%" />
         </t-select>
-        <t-button size="small" theme="warning" variant="outline" :loading="reviewing" @click="runAiRiskReview">🛡️ AI体检</t-button>
-        <t-button size="small" variant="text" @click="snapshotVisible = true">🕒 快照({{ snapshots.length }})</t-button>
+        <t-button size="small" theme="warning" variant="outline" :loading="reviewing" @click="runAiRiskReview">🛡️ 体检</t-button>
         <t-dropdown :options="exportOptions" @click="onExportClick">
           <t-button size="small" variant="outline">
             <template #icon><PrintIcon /></template>
-            导出 / 打印
+            导出
           </t-button>
         </t-dropdown>
-        <t-button size="small" theme="success" variant="outline" @click="sendToOaApproval">发起审批</t-button>
+        <t-button size="small" theme="success" variant="outline" @click="sendToOaApproval">审批</t-button>
         <t-button size="small" theme="primary" :loading="saving" @click="saveTemplate">
           <template #icon><SaveIcon /></template>
           保存{{ isDirty ? '*' : '' }}
         </t-button>
+        <t-button v-show="!immersivePreview" size="small" variant="text" :title="rightCollapsed ? '展开右侧属性面板' : '收起右侧属性面板'" @click="rightCollapsed = !rightCollapsed">◨</t-button>
       </div>
     </header>
 
-    <div class="cs-body">
-      <!-- 左侧：21 类原子/业务组件 + 条款库 + 大纲 -->
-      <aside v-show="!immersivePreview" class="cs-palette">
+    <div class="cs-body" :style="{ gridTemplateColumns: bodyGridCols }">
+      <!-- 左侧：29 类原子/贸易/业务组件 + 条款库 + 大纲 -->
+      <aside v-show="!immersivePreview && !leftCollapsed" class="cs-palette">
         <t-tabs v-model="leftTab" size="medium">
-          <t-tab-panel value="blocks" label="组件库" />
-          <t-tab-panel value="snippets" label="条款库" />
-          <t-tab-panel value="outline" :label="`大纲 (${blocks.length})`" />
+          <t-tab-panel value="blocks" label="组件" />
+          <t-tab-panel value="snippets" label="条款" />
+          <t-tab-panel value="outline" :label="`大纲(${blocks.length})`" />
         </t-tabs>
 
         <div v-if="leftTab === 'blocks'" class="cs-left-body">
@@ -203,9 +187,18 @@
         </div>
       </aside>
 
-      <!-- 中间：A4 仿真纸张拖拽画布 -->
-      <main class="cs-canvas-area" @dragover.prevent @drop="onCanvasDrop">
+      <!-- 中间：A4 仿真纸张拖拽画布（794px 真实比例 + 自适应缩放零裁切） -->
+      <main ref="canvasAreaRef" class="cs-canvas-area" @dragover.prevent @drop="onCanvasDrop">
+        <component :is="'style'" v-if="pageSettings.globalCustomCss">{{ pageSettings.globalCustomCss }}</component>
         <div
+          class="cs-paper-stage"
+          :style="{
+            width: `${Math.ceil(paperNaturalWidth * effectiveZoom)}px`,
+            height: `${Math.ceil(paperNaturalHeight * effectiveZoom)}px`
+          }"
+        >
+        <div
+          ref="paperRef"
           class="cs-paper"
           :class="{ 'is-landscape': pageSettings.orientation === 'landscape' }"
           :style="{
@@ -213,8 +206,8 @@
             fontSize: `${pageSettings.fontSize || 14}px`,
             fontFamily: effectiveFontFamily,
             lineHeight: pageSettings.lineHeight || 1.8,
-            transform: `scale(${canvasZoom})`,
-            transformOrigin: 'top center'
+            transform: `scale(${effectiveZoom})`,
+            transformOrigin: 'top left'
           }"
         >
           <!-- A4 分页参考虚线 -->
@@ -641,14 +634,15 @@
 
           <div v-if="pageSettings.footerText" class="cs-page-footer">{{ renderText(pageSettings.footerText) }}</div>
         </div>
+        </div>
       </main>
 
       <!-- 右侧属性 & 数据源 & 自定义字体面板 -->
-      <aside v-show="!immersivePreview" class="cs-inspector">
+      <aside v-show="!immersivePreview && !rightCollapsed" class="cs-inspector">
         <t-tabs v-model="rightTab" size="medium">
-          <t-tab-panel value="block" label="区块 & 样式" />
-          <t-tab-panel value="vars" :label="`变量 (${variables.length})`" />
-          <t-tab-panel value="data" label="SQL/接口 & 字体" />
+          <t-tab-panel value="block" label="属性" />
+          <t-tab-panel value="vars" :label="`变量(${variables.length})`" />
+          <t-tab-panel value="data" label="数据排版" />
         </t-tabs>
 
         <!-- Tab 1: 区块属性 + 独立块级样式/字体/调色 -->
@@ -1050,20 +1044,32 @@
                   此组件前强制换页
                 </t-checkbox>
               </div>
+              <t-form-item label="块级自定义 CSS（高级自由样式，分号分隔）">
+                <t-textarea
+                  :value="ensureStyle(selectedBlock).customCss || ''"
+                  :autosize="{ minRows: 2, maxRows: 4 }"
+                  placeholder="如：letter-spacing: 1px; padding: 12px; border-radius: 6px;"
+                  style="font-family: monospace; font-size: 11.5px"
+                  @change="(v: any) => { ensureStyle(selectedBlock).customCss = String(v || ''); markDirty() }"
+                />
+              </t-form-item>
+              <t-button size="small" variant="outline" block @click="openBlockJsonEditor">
+                🔧 编辑当前块原始 JSON Schema（100% 深度定制）
+              </t-button>
             </t-form>
           </template>
           <div v-else class="cs-empty-tip">点击或双击画布中任意组件即可编辑内容与独立样式</div>
         </div>
 
-        <!-- Tab 2: 动态变量（4态） -->
+        <!-- Tab 2: 动态变量（5态：含 FORMULA 公式引擎） -->
         <div v-else-if="rightTab === 'vars'" class="cs-inspector-body">
           <div class="cs-vars-tip">
-            支持 4 种变量来源：<strong>手工输入</strong> / <strong>固定文字</strong> / <strong>SQL联动</strong> / <strong>HTTP接口</strong>。
+            支持 5 种变量来源：<strong>手工输入</strong> / <strong>固定常量</strong> / <strong>SQL联动</strong> / <strong>HTTP接口</strong> / <strong>公式计算</strong>。
           </div>
-          <div v-for="(v, vIdx) in variables" :key="vIdx" class="cs-var-card" :class="{ 'is-missing': !v.defaultValue && countVarUsage(v.key) > 0 }">
+          <div v-for="(v, vIdx) in variables" :key="vIdx" class="cs-var-card" :class="{ 'is-missing': v.sourceType !== 'FORMULA' && !v.defaultValue && countVarUsage(v.key) > 0 }">
             <div class="cs-var-card-head">
-              <t-tag size="small" variant="light" :theme="v.sourceType === 'SQL' ? 'success' : v.sourceType === 'API' ? 'warning' : v.sourceType === 'FIXED' ? 'default' : 'primary'">
-                {{ v.sourceType === 'SQL' ? 'SQL联动' : v.sourceType === 'API' ? 'HTTP接口' : v.sourceType === 'FIXED' ? '固定文字' : '手工输入' }}
+              <t-tag size="small" variant="light" :theme="v.sourceType === 'SQL' ? 'success' : v.sourceType === 'API' ? 'warning' : v.sourceType === 'FORMULA' ? 'danger' : v.sourceType === 'FIXED' ? 'default' : 'primary'">
+                {{ v.sourceType === 'SQL' ? 'SQL联动' : v.sourceType === 'API' ? 'HTTP接口' : v.sourceType === 'FORMULA' ? '公式计算' : v.sourceType === 'FIXED' ? '固定文字' : '手工输入' }}
               </t-tag>
               <span class="cs-var-ref">引用 {{ countVarUsage(v.key) }} 次</span>
               <t-button size="small" variant="text" theme="danger" @click="variables.splice(vIdx, 1)">移除</t-button>
@@ -1077,8 +1083,13 @@
               <t-option value="FIXED" label="固定文字（企业常量锁定）" />
               <t-option value="SQL" label="SQL 数据库实时查询" />
               <t-option value="API" label="HTTP REST 接口实时拉取" />
+              <t-option value="FORMULA" label="公式自动计算（四则 / RMB_UPPER）" />
             </t-select>
-            <t-input v-model="v.defaultValue" size="small" :readonly="v.sourceType === 'FIXED'" placeholder="当前值 / 默认值" @change="markDirty" />
+            <template v-if="v.sourceType === 'FORMULA'">
+              <t-input v-model="v.formula" size="small" placeholder="如：quantity * unitPrice 或 RMB_UPPER(totalAmount)" style="font-family: monospace" @change="markDirty" />
+              <div class="cs-formula-preview">实时结果：<strong>{{ resolvedVarMap[v.key] || '(待输入依赖变量)' }}</strong></div>
+            </template>
+            <t-input v-else v-model="v.defaultValue" size="small" :readonly="v.sourceType === 'FIXED'" placeholder="当前值 / 默认值" @change="markDirty" />
           </div>
           <t-button size="small" variant="outline" block @click="addVariable">+ 添加自定义变量</t-button>
         </div>
@@ -1173,6 +1184,15 @@
               <t-form-item label="模拟红章"><t-switch v-model="pageSettings.showSeal" /></t-form-item>
               <t-form-item label="印章底字"><t-input v-model="pageSettings.sealSubText" size="small" placeholder="合同专用章" /></t-form-item>
             </div>
+            <t-form-item label="全局自定义 CSS（同时生效于画布与打印 PDF）">
+              <t-textarea
+                v-model="pageSettings.globalCustomCss"
+                :autosize="{ minRows: 2, maxRows: 5 }"
+                placeholder="如：.cs-paper table td { padding: 4px 6px; }"
+                style="font-family: monospace; font-size: 11.5px"
+                @change="markDirty"
+              />
+            </t-form-item>
           </t-form>
         </div>
       </aside>
@@ -1346,6 +1366,18 @@
       </div>
     </t-dialog>
 
+    <!-- 块级原始 JSON Schema 编辑器（100% 深度定制） -->
+    <t-dialog v-model:visible="blockJsonVisible" header="🔧 块级原始 JSON Schema 编辑器" width="680px" @confirm="applyBlockJsonEditor">
+      <div class="cs-studio-intro">
+        可直接精细修改当前组件的任意字段、嵌套结构、单元格合并 (colspan)、样式属性 (style) 与自定义 CSS，保存后实时渲染并支持 Ctrl+Z 撤销。
+      </div>
+      <t-textarea
+        v-model="blockJsonDraft"
+        :autosize="{ minRows: 12, maxRows: 22 }"
+        style="font-family: monospace; font-size: 12px"
+      />
+    </t-dialog>
+
     <!-- 手写签名板弹窗 -->
     <t-dialog v-model:visible="signPadVisible" header="电子手写签名板" width="520px" @confirm="saveSignPad">
       <div class="cs-signpad-wrap">
@@ -1378,113 +1410,17 @@ import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { AddIcon, PrintIcon, SaveIcon } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
-
-interface TableRow {
-  stage: string
-  ratio: string
-  condition: string
-  amount: string
-}
-
-interface BlockStyle {
-  fontFamily?: string
-  textAlign?: string
-  borderMode?: string
-  color?: string
-  backgroundColor?: string
-  marginTop?: number
-  marginBottom?: number
-  showWhen?: string
-  keepTogether?: boolean
-  pageBreakBefore?: boolean
-}
-
-type BlockType =
-  | 'row_container' | 'rich_grid_table' | 'inline_flow'
-  | 'heading' | 'paragraph' | 'kv_grid' | 'multi_col' | 'custom_table' | 'checkbox_group' | 'hand_sign' | 'qrcode' | 'toc' | 'spacer' | 'page_break'
-  | 'trade_meta' | 'trade_table' | 'underline_field' | 'nested_clause' | 'trade_signature'
-  | 'header' | 'parties' | 'clause' | 'amount_table' | 'nda_ip' | 'dispute' | 'attachment_list' | 'callout' | 'divider' | 'signature'
-
-interface NestedAtomItem {
-  kind: 'title' | 'kv' | 'text' | 'line'
-  label?: string
-  text?: string
-  align?: 'left' | 'center' | 'right'
-  underline?: boolean
-}
-
-interface GridCell {
-  text: string
-  colspan?: number
-  align?: 'left' | 'center' | 'right'
-  bold?: boolean
-  bg?: string
-}
-
-interface InlineSegment {
-  kind: 'text' | 'slot'
-  text: string
-  bold?: boolean
-  minWidth?: number
-}
-
-interface ContractBlock {
-  id: string
-  type: BlockType
-  locked?: boolean
-  title?: string
-  subtitle?: string
-  level?: 'h1' | 'h2' | 'h3'
-  align?: 'left' | 'center'
-  indent?: boolean
-  bold?: boolean
-  italic?: boolean
-  columns?: number
-  colWidths?: string
-  outerBorder?: boolean
-  innerDivider?: boolean
-  nestedCols?: { items: NestedAtomItem[] }[]
-  gridRows?: GridCell[][]
-  segments?: InlineSegment[]
-  kvItems?: { label: string; value: string }[]
-  colBoxes?: { title: string; content: string }[]
-  tableHeaders?: string[]
-  tableCells?: string[][]
-  checkOptions?: { label: string; checked: boolean }[]
-  imageDataUrl?: string
-  spacerHeight?: number
-  contractNo?: string
-  signCity?: string
-  subItems?: string[]
-  sellerName?: string
-  sellerAddress?: string
-  sellerBank?: string
-  sellerAccount?: string
-  buyerName?: string
-  buyerAddress?: string
-  buyerBank?: string
-  buyerAccount?: string
-  validFrom?: string
-  validTo?: string
-  partyALabel?: string
-  partyAName?: string
-  partyAContact?: string
-  partyBLabel?: string
-  partyBName?: string
-  partyBContact?: string
-  content?: string
-  totalAmount?: string
-  rows?: TableRow[]
-  signDate?: string
-  style?: BlockStyle
-}
-
-interface ContractVariable {
-  key: string
-  label: string
-  defaultValue: string
-  sourceType?: 'MANUAL' | 'FIXED' | 'SQL' | 'API'
-}
+import {
+  type BlockStyle,
+  type BlockType,
+  type ContractBlock,
+  type ContractVariable,
+  escapeHtml,
+  numberToRmbUpper,
+  parseCustomCssString,
+  renderTemplateText,
+  resolveVariableMap
+} from '@/utils/contractEngine'
 
 interface ContractTemplate {
   id: number
@@ -1664,11 +1600,11 @@ function addNestedCol(blk: ContractBlock) {
 }
 
 function scanPageBreakRisks() {
-  const paperEl = document.querySelector('.cs-paper') as HTMLElement | null
+  const paperEl = paperRef.value || (document.querySelector('.cs-paper') as HTMLElement | null)
   if (!paperEl) return
   const pageH = pageSettings.orientation === 'landscape' ? 760 : 1080
   const paperTop = paperEl.getBoundingClientRect().top
-  const zoom = canvasZoom.value || 1
+  const zoom = effectiveZoom.value || 1
   const straddling = new Set<string>()
   for (const blk of blocks.value) {
     const el = document.getElementById(`cb-${blk.id}`)
@@ -1721,13 +1657,50 @@ const exportOptions = [
   { content: '导入模板 JSON 备份', value: 'json_import' }
 ]
 
+const toolsDropdownOptions = computed(() => [
+  { content: `📋 模板管理库 (${templates.value.length})`, value: 'library' },
+  { content: '🧩 打开原子组件工坊', value: 'comp_studio' },
+  { content: '📄 防跨页截断检测', value: 'page_break_scan' },
+  { content: '① 自动重排条款编号', value: 'auto_num' },
+  { content: '⚡ 扫描提取画布变量', value: 'extract_vars' },
+  { content: '🔍 全局查找与替换', value: 'find_replace' },
+  { content: '📝 业务员快速填数表单', value: 'quick_fill' },
+  { content: `🕒 本地快照历史 (${snapshots.value.length})`, value: 'snapshots' },
+  { content: immersivePreview.value ? '↩ 退出沉浸校对' : '🖥 沉浸全屏校对', value: 'immersive' },
+  ...(tplMeta.id ? [{ content: '🔗 打开独立业务预览页', value: 'biz_view' }] : [])
+])
+
+function onToolsClick(item: any) {
+  const v = item?.value
+  if (v === 'library') libraryVisible.value = true
+  else if (v === 'comp_studio') router.push('/component-studio')
+  else if (v === 'page_break_scan') scanPageBreakRisks()
+  else if (v === 'auto_num') autoNumberClauses()
+  else if (v === 'extract_vars') extractVariablesFromCanvas()
+  else if (v === 'find_replace') findReplaceVisible.value = true
+  else if (v === 'quick_fill') quickFillVisible.value = true
+  else if (v === 'snapshots') snapshotVisible.value = true
+  else if (v === 'immersive') immersivePreview.value = !immersivePreview.value
+  else if (v === 'biz_view' && tplMeta.id) router.push(`/contract-view/${tplMeta.id}`)
+}
+
 const templates = ref<ContractTemplate[]>([])
 const selectedId = ref<number | undefined>(undefined)
 const viewMode = ref<'design' | 'preview'>('design')
 const immersivePreview = ref(false)
+const leftCollapsed = ref(false)
+const rightCollapsed = ref(false)
 const leftTab = ref<'blocks' | 'snippets' | 'outline'>('blocks')
 const rightTab = ref<'block' | 'vars' | 'data'>('block')
-const canvasZoom = ref<number>(1)
+const canvasZoom = ref<'auto' | number>('auto')
+const canvasAreaRef = ref<HTMLElement | null>(null)
+const paperRef = ref<HTMLElement | null>(null)
+const canvasAreaWidth = ref(840)
+const paperNaturalHeight = ref(1120)
+let canvasResizeObserver: ResizeObserver | null = null
+let paperResizeObserver: ResizeObserver | null = null
+const blockJsonVisible = ref(false)
+const blockJsonDraft = ref('')
 const saving = ref(false)
 const isDirty = ref(false)
 const blocks = ref<ContractBlock[]>([])
@@ -1797,8 +1770,26 @@ const pageSettings = reactive({
   tileWatermark: false,
   showPageGuides: true,
   showSeal: true,
-  sealSubText: '合同专用章'
+  sealSubText: '合同专用章',
+  globalCustomCss: ''
 })
+
+const paperNaturalWidth = computed(() => (pageSettings.orientation === 'landscape' ? 1080 : 794))
+
+const bodyGridCols = computed(() => {
+  if (immersivePreview.value) return '1fr'
+  const left = leftCollapsed.value ? '' : '228px '
+  const right = rightCollapsed.value ? '' : ' 280px'
+  return `${left}minmax(0, 1fr)${right}`
+})
+
+const effectiveZoom = computed(() => {
+  if (canvasZoom.value !== 'auto') return Number(canvasZoom.value) || 1
+  const avail = Math.max(320, canvasAreaWidth.value - 32)
+  return Math.max(0.45, Math.min(1, avail / paperNaturalWidth.value))
+})
+
+const resolvedVarMap = computed(() => resolveVariableMap(variables.value))
 
 let dragPaletteType: BlockType | null = null
 let dragBlockIdx: number | null = null
@@ -1869,7 +1860,32 @@ function blockInlineStyle(blk: ContractBlock) {
     color: s.color || undefined,
     backgroundColor: s.backgroundColor && s.backgroundColor !== '#ffffff' ? s.backgroundColor : undefined,
     marginTop: s.marginTop ? `${s.marginTop}px` : undefined,
-    marginBottom: s.marginBottom !== undefined ? `${s.marginBottom}px` : undefined
+    marginBottom: s.marginBottom !== undefined ? `${s.marginBottom}px` : undefined,
+    ...parseCustomCssString(s.customCss)
+  }
+}
+
+function openBlockJsonEditor() {
+  if (!selectedBlock.value) return
+  blockJsonDraft.value = JSON.stringify(selectedBlock.value, null, 2)
+  blockJsonVisible.value = true
+}
+
+function applyBlockJsonEditor() {
+  if (selectedIdx.value < 0) return
+  try {
+    const parsed = JSON.parse(blockJsonDraft.value)
+    if (!parsed || typeof parsed !== 'object' || !parsed.type) {
+      MessagePlugin.warning('JSON 必须包含有效的 type 字段')
+      return
+    }
+    pushUndoSnapshot()
+    parsed.id = parsed.id || blocks.value[selectedIdx.value].id
+    blocks.value[selectedIdx.value] = parsed
+    blockJsonVisible.value = false
+    MessagePlugin.success('块级 JSON Schema 已应用')
+  } catch (err: any) {
+    MessagePlugin.error(`JSON 语法错误：${err?.message || '请检查格式'}`)
   }
 }
 
@@ -1878,8 +1894,7 @@ function evaluateShowWhen(expr?: string): boolean {
   const m = expr.trim().match(/^([a-zA-Z0-9_]+)\s*(>=|<=|>|<|==|!=)\s*(.+)$/)
   if (!m) return true
   const [, key, op, rawTarget] = m
-  const v = variables.value.find((item) => item.key === key)
-  const rawActual = (v?.defaultValue ?? '').replace(/[,¥￥\s]/g, '')
+  const rawActual = (resolvedVarMap.value[key] ?? '').replace(/[,¥￥\s]/g, '')
   const cleanTarget = rawTarget.trim().replace(/^['"]|['"]$/g, '')
   const numA = Number(rawActual)
   const numB = Number(cleanTarget)
@@ -2331,17 +2346,8 @@ function addVariable() {
   markDirty()
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
-
 function renderText(raw?: string): string {
-  if (!raw) return ''
-  let out = raw
-  for (const v of variables.value) {
-    if (v.key) out = out.split(`{{${v.key}}}`).join(v.defaultValue || `[${v.label || v.key}]`)
-  }
-  return out
+  return renderTemplateText(raw, resolvedVarMap.value, variables.value)
 }
 
 function renderRichHtml(raw?: string): string {
@@ -2353,7 +2359,8 @@ function renderRichHtml(raw?: string): string {
       const cls =
         v?.sourceType === 'SQL' ? 'var-pill is-sql'
           : v?.sourceType === 'API' ? 'var-pill is-api'
-            : v?.sourceType === 'FIXED' ? 'var-pill is-fixed' : 'var-pill'
+            : v?.sourceType === 'FORMULA' ? 'var-pill is-formula'
+              : v?.sourceType === 'FIXED' ? 'var-pill is-fixed' : 'var-pill'
       return `<span class="${cls}">{{${key}}}</span>`
     })
   }
@@ -2361,37 +2368,7 @@ function renderRichHtml(raw?: string): string {
 }
 
 function rmbUpperFor(rawExpr?: string): string {
-  const resolved = renderText(rawExpr).replace(/[,¥￥\s]/g, '')
-  const num = Number(resolved)
-  if (!Number.isFinite(num) || num <= 0 || num >= 1e12) return ''
-  const digits = '零壹贰叁肆伍陆柒捌玖'
-  const units = ['', '拾', '佰', '仟']
-  const bigUnits = ['', '万', '亿']
-  const intPart = Math.floor(num)
-  const decPart = Math.round((num - intPart) * 100)
-  let s = String(intPart)
-  let out = ''
-  const groups: string[] = []
-  while (s.length > 0) { groups.unshift(s.slice(-4)); s = s.slice(0, -4) }
-  groups.forEach((g, gi) => {
-    let gOut = ''
-    let zeroFlag = false
-    for (let i = 0; i < g.length; i++) {
-      const d = Number(g[i])
-      if (d === 0) zeroFlag = true
-      else { if (zeroFlag) { gOut += '零'; zeroFlag = false }; gOut += digits[d] + units[g.length - 1 - i] }
-    }
-    if (gOut) out += gOut + bigUnits[groups.length - 1 - gi]
-  })
-  out += '元'
-  if (decPart === 0) out += '整'
-  else {
-    const jiao = Math.floor(decPart / 10)
-    const fen = decPart % 10
-    if (jiao > 0) out += digits[jiao] + '角'
-    if (fen > 0) out += digits[fen] + '分'
-  }
-  return out
+  return numberToRmbUpper(renderText(rawExpr))
 }
 
 async function polishSelectedBlock(mode: string) {
@@ -2526,11 +2503,12 @@ function applyTemplate(tpl: ContractTemplate) {
     pageSettings.showPageGuides = ps.showPageGuides !== false
     pageSettings.showSeal = ps.showSeal !== false
     pageSettings.sealSubText = ps.sealSubText || '合同专用章'
+    pageSettings.globalCustomCss = ps.globalCustomCss || ''
   } catch { pageSettings.watermark = '' }
   try { blocks.value = JSON.parse(tpl.blocksJson) } catch { blocks.value = [] }
   try {
     const parsedVars = tpl.variablesJson ? JSON.parse(tpl.variablesJson) : []
-    variables.value = parsedVars.map((v: any) => ({ key: v.key || '', label: v.label || v.key || '', defaultValue: v.defaultValue || '', sourceType: v.sourceType || 'MANUAL' }))
+    variables.value = parsedVars.map((v: any) => ({ key: v.key || '', label: v.label || v.key || '', defaultValue: v.defaultValue || '', sourceType: v.sourceType || 'MANUAL', formula: v.formula || '' }))
   } catch { variables.value = [] }
   selectedIdx.value = blocks.value.length > 0 ? 0 : -1
   undoStack.value = []
@@ -2624,7 +2602,7 @@ function buildFullPrintHtml(): string {
     .filter((b) => evaluateShowWhen(b.style?.showWhen))
     .map((b) => {
       if (b.type === 'page_break') return `<div style="page-break-after:always;break-after:page;"></div>`
-      const wrapStart = `<div style="${b.style?.keepTogether !== false ? 'break-inside:avoid;page-break-inside:avoid;' : ''}${b.style?.pageBreakBefore ? 'break-before:page;page-break-before:always;' : ''}">`
+      const wrapStart = `<div style="${b.style?.keepTogether !== false ? 'break-inside:avoid;page-break-inside:avoid;' : ''}${b.style?.pageBreakBefore ? 'break-before:page;page-break-before:always;' : ''}${b.style?.customCss ? `${b.style.customCss};` : ''}">`
       const wrapEnd = `</div>`
       if (b.type === 'row_container') {
         const tds = (b.nestedCols || []).map((col) => `<td style="vertical-align:top;padding:8px 10px;${b.innerDivider ? 'border:1px solid #0f172a;' : 'border:none;'}">${(col.items || []).map((ch) => ch.kind === 'title' ? `<div style="font-weight:700;text-align:${ch.align || 'left'};margin-bottom:4px;">${resolve(ch.text)}</div>` : ch.kind === 'kv' ? `<div style="line-height:1.9;"><span>${resolve(ch.label)}</span><span style="${ch.underline ? 'border-bottom:1px solid #0f172a;padding:0 6px;' : ''}">${resolve(ch.text)}</span></div>` : `<div>${resolve(ch.text)}</div>`).join('')}</td>`).join('')
@@ -2671,7 +2649,7 @@ function buildFullPrintHtml(): string {
       return `<table style="width:100%;margin-top:36px;border:none;"><tr><td style="width:50%;border:none;vertical-align:top;"><strong>${resolve(b.partyALabel)}</strong><div style="margin-top:28px;">授权代表签字：__________________</div><div style="margin-top:10px;">日期：${resolve(b.signDate)}</div></td><td style="width:50%;border:none;vertical-align:top;"><strong>${resolve(b.partyBLabel)}</strong><div style="margin-top:28px;">授权代表签字：__________________</div><div style="margin-top:10px;">日期：${resolve(b.signDate)}</div></td></tr></table>`
     })
     .join('')
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><title>${escapeHtml(tplMeta.name)}</title><style>@page{size:A4 ${pageSettings.orientation};margin:16mm;@bottom-center{content:"第 " counter(page) " 页 / 共 " counter(pages) " 页";font-size:11px;color:#64748b;}}body{font-family:${effectiveFontFamily.value};color:#0f172a;padding:${pageSettings.padding}px;font-size:${pageSettings.fontSize}px;line-height:${pageSettings.lineHeight};}thead{display:table-header-group;}tr,table{break-inside:avoid;page-break-inside:avoid;}h1,h2,h3{break-after:avoid;page-break-after:avoid;}td{border:1px solid #94a3b8;padding:6px 8px;}@media print{body{padding:0;}}</style></head><body>${bodyHtml}</body></html>`
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><title>${escapeHtml(tplMeta.name)}</title><style>@page{size:A4 ${pageSettings.orientation};margin:16mm;@bottom-center{content:"第 " counter(page) " 页 / 共 " counter(pages) " 页";font-size:11px;color:#64748b;}}body{font-family:${effectiveFontFamily.value};color:#0f172a;padding:${pageSettings.padding}px;font-size:${pageSettings.fontSize}px;line-height:${pageSettings.lineHeight};}thead{display:table-header-group;}tr,table{break-inside:avoid;page-break-inside:avoid;}h1,h2,h3{break-after:avoid;page-break-after:avoid;}td{border:1px solid #94a3b8;padding:6px 8px;}@media print{body{padding:0;}}${pageSettings.globalCustomCss || ''}</style></head><body>${bodyHtml}</body></html>`
 }
 
 function downloadBlob(content: string, filename: string, mime: string) {
@@ -2752,6 +2730,20 @@ function handleKeydown(e: KeyboardEvent) {
 
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
+  if (typeof ResizeObserver !== 'undefined') {
+    canvasResizeObserver = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        if (e.contentRect.width > 0) canvasAreaWidth.value = e.contentRect.width
+      }
+    })
+    if (canvasAreaRef.value) canvasResizeObserver.observe(canvasAreaRef.value)
+    paperResizeObserver = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        if (e.contentRect.height > 0) paperNaturalHeight.value = Math.max(1120, Math.ceil(e.contentRect.height))
+      }
+    })
+    if (paperRef.value) paperResizeObserver.observe(paperRef.value)
+  }
   loadCustomComponents()
   await Promise.all([loadTemplates(), loadDataSources()])
   const routeId = Number(route.params.id)
@@ -2766,16 +2758,23 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown)
+  canvasResizeObserver?.disconnect()
+  paperResizeObserver?.disconnect()
 })
 </script>
 
 <style scoped>
-.cs-shell { display: flex; flex-direction: column; height: calc(100vh - 56px); background: #e2e8f0; }
-.cs-topbar { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; background: #fff; border-bottom: 1px solid #cbd5e1; gap: 8px; flex-wrap: wrap; }
-.cs-topbar-left, .cs-topbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cs-body { flex: 1; display: grid; grid-template-columns: 266px 1fr 324px; overflow: hidden; }
+.cs-shell { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: #e2e8f0; }
+.cs-topbar { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; min-height: 46px; background: #fff; border-bottom: 1px solid #cbd5e1; gap: 8px; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; }
+.cs-topbar-left, .cs-topbar-right { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; flex-shrink: 0; }
+.cs-undo-btn:disabled { opacity: 0.45 !important; color: #64748b !important; }
+.cs-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 228px minmax(0, 1fr) 280px; overflow: hidden; }
 .cs-shell.is-immersive .cs-body { grid-template-columns: 1fr; }
-.cs-palette, .cs-inspector { background: #fff; padding: 10px 12px; overflow-y: auto; }
+.cs-palette, .cs-inspector { background: #fff; padding: 8px 10px; overflow-y: auto; overflow-x: hidden; min-width: 0; box-sizing: border-box; }
+.cs-palette :deep(.el-tabs__item),
+.cs-inspector :deep(.el-tabs__item),
+.cs-palette :deep(.t-tabs__nav-item),
+.cs-inspector :deep(.t-tabs__nav-item) { padding: 0 10px !important; font-size: 13px; }
 .cs-palette { border-right: 1px solid #cbd5e1; }
 .cs-inspector { border-left: 1px solid #cbd5e1; }
 .cs-left-body, .cs-inspector-body { padding-top: 10px; }
@@ -2840,9 +2839,10 @@ onBeforeUnmount(() => {
 .cs-outline-num { width: 18px; height: 18px; border-radius: 50%; background: #e2e8f0; color: #475569; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .cs-outline-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-outline-type { font-size: 10px; color: #94a3b8; }
-.cs-canvas-area { overflow-y: auto; padding: 20px; display: flex; justify-content: center; align-items: flex-start; }
-.cs-paper { position: relative; width: 794px; min-height: 1120px; background: #fff; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14); color: #0f172a; overflow: hidden; transition: width 0.2s; }
-.cs-paper.is-landscape { width: 1080px; min-height: 760px; }
+.cs-canvas-area { display: block; overflow: auto; padding: 16px; min-width: 0; min-height: 0; }
+.cs-paper-stage { margin: 0 auto; position: relative; }
+.cs-paper { position: relative; width: 794px; min-width: 794px; min-height: 1120px; box-sizing: border-box; background: #fff; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14); color: #0f172a; overflow: hidden; }
+.cs-paper.is-landscape { width: 1080px; min-width: 1080px; min-height: 760px; }
 .cs-page-guide { position: absolute; left: 0; right: 0; border-top: 1.5px dashed #cbd5e1; text-align: center; pointer-events: none; z-index: 2; }
 .cs-page-guide span { background: #fff; padding: 0 8px; font-size: 10px; color: #94a3b8; position: relative; top: -8px; font-family: system-ui, sans-serif; }
 .cs-page-header { font-size: 11px; color: #64748b; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 16px; text-align: right; }
@@ -2923,7 +2923,9 @@ onBeforeUnmount(() => {
 :deep(.var-pill) { display: inline-block; padding: 0 5px; border-radius: 4px; background: #dbeafe; color: #1d4ed8; font-family: monospace; font-size: 12px; }
 :deep(.var-pill.is-sql) { background: #dcfce7; color: #15803d; }
 :deep(.var-pill.is-api) { background: #fef3c7; color: #b45309; }
+:deep(.var-pill.is-formula) { background: #fee2e2; color: #b91c1c; }
 :deep(.var-pill.is-fixed) { background: #f1f5f9; color: #475569; }
+.cs-formula-preview { font-size: 11.5px; color: #0f766e; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 4px; padding: 4px 8px; }
 .cs-ai-polish-box, .cs-var-chips-box, .cs-sql-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 9px; margin-bottom: 10px; }
 .cs-mini-label { font-size: 12px; font-weight: 600; color: #1e293b; margin-bottom: 6px; }
 .cs-polish-btns, .cs-var-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -2935,13 +2937,14 @@ onBeforeUnmount(() => {
 .cs-var-card.is-missing { border-color: #f59e0b; background: #fffbeb; }
 .cs-var-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .cs-var-ref { font-size: 11px; color: #64748b; }
-.cs-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.cs-row-3 { display: flex; gap: 10px; margin-bottom: 8px; }
+.cs-row-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.cs-row-2 > * { min-width: 0; box-sizing: border-box; }
+.cs-row-3 { display: flex; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
 .cs-color-picker { width: 100%; height: 28px; border: 1px solid #cbd5e1; border-radius: 4px; cursor: pointer; padding: 2px; background: #fff; }
 .cs-vars-tip { font-size: 12px; color: #475569; margin-bottom: 10px; line-height: 1.5; }
 .cs-sql-msg { margin-top: 6px; font-size: 11.5px; color: #15803d; background: #f0fdf4; padding: 6px 8px; border-radius: 6px; }
 .cs-empty-tip { text-align: center; color: #94a3b8; font-size: 12px; padding: 36px 8px; }
-.cs-statusbar { display: flex; align-items: center; gap: 18px; padding: 5px 16px; background: #0f172a; color: #cbd5e1; font-size: 11.5px; }
+.cs-statusbar { display: flex; align-items: center; gap: 14px; padding: 5px 14px; background: #0f172a; color: #cbd5e1; font-size: 11.5px; flex-shrink: 0; white-space: nowrap; overflow: hidden; }
 .cs-dirty-dot { color: #fbbf24; margin-left: auto; }
 .cs-saved-dot { color: #4ade80; margin-left: auto; }
 .cs-lib-bar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; }

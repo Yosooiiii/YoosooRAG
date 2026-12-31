@@ -168,7 +168,13 @@
         </div>
       </t-header>
 
-      <t-content class="ys-content" :class="{ 'ys-content-flush': route.path === '/chat' || route.path === '/doc-studio' || route.path === '/oa/designer' || route.path === '/oa/form-designer' || route.path === '/component-studio' || route.path.startsWith('/contract-studio') }">
+      <t-content
+        class="ys-content"
+        :class="{
+          'ys-content-flush': route.path === '/chat' || route.path === '/doc-studio' || route.path === '/oa/designer' || route.path === '/oa/form-designer',
+          'ys-content-studio': route.path === '/component-studio' || route.path.startsWith('/contract-studio')
+        }"
+      >
         <router-view />
       </t-content>
     </t-layout>
@@ -848,6 +854,14 @@ onBeforeUnmount(() => {
 .ys-content-flush {
   padding: 16px;
   overflow: hidden;
+}
+
+.ys-content-studio {
+  padding: 0;
+  overflow: hidden;
+  height: calc(100vh - 56px);
+  display: flex;
+  flex-direction: column;
 }
 
 .ys-drawer-form {
