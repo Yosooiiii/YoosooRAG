@@ -62,6 +62,7 @@ public class ContractDocAiParserService {
     );
 
     private final DocumentOcrService documentOcrService;
+    private final PdfPhysicalLayoutExtractor pdfPhysicalLayoutExtractor;
     private final LlmProviderService llmProviderService;
     private final YosooProperties properties;
     private final ObjectMapper objectMapper;
@@ -132,6 +133,12 @@ public class ContractDocAiParserService {
                 return structured;
             }
         }
+        if ("pdf".equals(ext)) {
+            String structuredPdf = pdfPhysicalLayoutExtractor.extractStructuredPdf(bytes);
+            if (StringUtils.hasText(structuredPdf) && structuredPdf.replaceAll("\\s+", "").length() >= 20) {
+                return structuredPdf;
+            }
+        }
         if (documentOcrService.isImageExtension(ext)) {
             return documentOcrService.extractAndCleanText(bytes, filename);
         }
@@ -183,7 +190,13 @@ public class ContractDocAiParserService {
                         for (XWPFTableCell cell : row.getTableCells()) {
                             String cellTxt = cell.getText() != null
                                     ? cell.getText().replaceAll("\\s+", " ").trim() : "";
-                            cells.add(cellTxt);
+                            int span = 1;
+                            if (cell.getCTTc() != null && cell.getCTTc().getTcPr() != null
+                                    && cell.getCTTc().getTcPr().getGridSpan() != null
+                                    && cell.getCTTc().getTcPr().getGridSpan().getVal() != null) {
+                                span = Math.max(1, cell.getCTTc().getTcPr().getGridSpan().getVal().intValue());
+                            }
+                            cells.add(span > 1 ? cellTxt + "##colspan=" + span : cellTxt);
                         }
                         if (cells.stream().anyMatch(StringUtils::hasText)) {
                             sb.append("[[TABLE_ROW]]").append(String.join(" || ", cells)).append("\n");
@@ -527,23 +540,61 @@ public class ContractDocAiParserService {
     }
 
     private Map<String, Object> buildTableBlockFromRows(String title, List<List<String>> rawRows) {
-        List<String> headers = new ArrayList<>(rawRows.getFirst());
+        // 检查是否存在非合计行的跨列合并单元格（##colspan=N）；若有，直接升级为 rich_grid_table 完整保留合并结构！
+        boolean hasComplexMerge = false;
+        for (int r = 0; r < rawRows.size(); r++) {
+            List<String> row = rawRows.get(r);
+            String firstClean = stripColspan(row.isEmpty() ? "" : row.getFirst());
+            boolean isSummaryRow = r == rawRows.size() - 1 && (firstClean.contains("总金额") || firstClean.contains("合计"));
+            if (!isSummaryRow) {
+                for (String cell : row) {
+                    if (parseColspan(cell) > 1) {
+                        hasComplexMerge = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (hasComplexMerge) {
+            List<List<Map<String, Object>>> gridRows = new ArrayList<>();
+            for (int r = 0; r < rawRows.size(); r++) {
+                List<Map<String, Object>> gRow = new ArrayList<>();
+                for (String rawCell : rawRows.get(r)) {
+                    Map<String, Object> cellMap = new LinkedHashMap<>();
+                    cellMap.put("text", stripColspan(rawCell));
+                    cellMap.put("colspan", parseColspan(rawCell));
+                    cellMap.put("align", "center");
+                    cellMap.put("bold", r == 0);
+                    gRow.add(cellMap);
+                }
+                gridRows.add(gRow);
+            }
+            Map<String, Object> richTbl = new LinkedHashMap<>();
+            richTbl.put("type", "rich_grid_table");
+            if (StringUtils.hasText(title)) richTbl.put("title", title);
+            richTbl.put("gridRows", gridRows);
+            return richTbl;
+        }
+
+        List<String> headers = rawRows.getFirst().stream().map(this::stripColspan).toList();
         List<List<String>> dataRows = new ArrayList<>();
         String totalAmt = "";
         for (int i = 1; i < rawRows.size(); i++) {
             List<String> row = rawRows.get(i);
-            String firstCell = row.isEmpty() ? "" : row.getFirst();
+            String firstCell = row.isEmpty() ? "" : stripColspan(row.getFirst());
             if (firstCell.contains("总金额") || firstCell.contains("合计")) {
                 for (int c = 1; c < row.size(); c++) {
-                    if (StringUtils.hasText(row.get(c))) {
-                        totalAmt = row.get(c);
+                    String cleaned = stripColspan(row.get(c));
+                    if (StringUtils.hasText(cleaned)) {
+                        totalAmt = cleaned;
                         break;
                     }
                 }
             } else {
                 List<String> normalized = new ArrayList<>();
                 for (int c = 0; c < headers.size(); c++) {
-                    normalized.add(c < row.size() ? row.get(c) : "");
+                    normalized.add(c < row.size() ? stripColspan(row.get(c)) : "");
                 }
                 dataRows.add(normalized);
             }
@@ -555,6 +606,23 @@ public class ContractDocAiParserService {
         tbl.put("tableCells", dataRows.isEmpty() ? List.of(headers.stream().map(h -> "").toList()) : dataRows);
         if (StringUtils.hasText(totalAmt)) tbl.put("totalAmount", totalAmt);
         return tbl;
+    }
+
+    private int parseColspan(String raw) {
+        if (raw == null) return 1;
+        int idx = raw.lastIndexOf("##colspan=");
+        if (idx < 0) return 1;
+        try {
+            return Math.max(1, Integer.parseInt(raw.substring(idx + "##colspan=".length()).trim()));
+        } catch (NumberFormatException ex) {
+            return 1;
+        }
+    }
+
+    private String stripColspan(String raw) {
+        if (raw == null) return "";
+        int idx = raw.lastIndexOf("##colspan=");
+        return (idx >= 0 ? raw.substring(0, idx) : raw).trim();
     }
 
     /**
