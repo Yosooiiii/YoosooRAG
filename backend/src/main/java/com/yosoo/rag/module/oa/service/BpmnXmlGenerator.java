@@ -235,6 +235,8 @@ public class BpmnXmlGenerator {
             }
             case "exclusiveGateway" -> xml.append("        <exclusiveGateway id=\"").append(id)
                     .append("\" name=\"").append(nameAttr).append("\"/>\n");
+            case "parallelGateway" -> xml.append("        <parallelGateway id=\"").append(id)
+                    .append("\" name=\"").append(nameAttr).append("\"/>\n");
             default -> throw new BusinessException(ErrorCode.BAD_REQUEST, "不支持的流程节点类型: " + type);
         }
     }

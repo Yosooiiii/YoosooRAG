@@ -7,6 +7,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', name: 'Login', component: () => import('@/views/LoginView.vue'), meta: { title: '登录' } },
+    { path: '/contract-view/:id', name: 'ContractViewPage', component: () => import('@/views/ContractViewPage.vue'), meta: { title: '合同业务渲染预览' } },
     {
       path: '/',
       component: MainLayout,
@@ -16,8 +17,11 @@ const router = createRouter({
         { path: 'knowledge', name: 'Knowledge', component: () => import('@/views/KnowledgeView.vue'), meta: { title: '知识库中心' } },
         { path: 'chat', name: 'RagChat', component: () => import('@/views/RagChatView.vue'), meta: { title: 'AI 制度问答' } },
         { path: 'doc-studio', name: 'DocStudio', component: () => import('@/views/DocStudioView.vue'), meta: { title: 'AI 公文与合规', perm: 'doc:studio:use' } },
+        { path: 'contracts', name: 'ContractManage', component: () => import('@/views/ContractManageView.vue'), meta: { title: '合同模板管理' } },
+        { path: 'contract-studio/:id?', name: 'ContractStudio', component: () => import('@/views/ContractStudioView.vue'), meta: { title: '可视化合同画板' } },
         { path: 'approvals', name: 'Approvals', component: () => import('@/views/ApprovalView.vue'), meta: { title: 'OA 审批中心' } },
         { path: 'oa/designer', name: 'WorkflowDesigner', component: () => import('@/views/WorkflowDesignerView.vue'), meta: { title: '流程画板设计器', perm: 'oa:process:design' } },
+        { path: 'oa/form-designer', name: 'FormDesigner', component: () => import('@/views/FormDesignerView.vue'), meta: { title: '动态表单设计器' } },
         { path: 'account', name: 'AccountSettings', component: () => import('@/views/AccountSettingsView.vue'), meta: { title: '账号设置' } },
         { path: 'admin/org', name: 'OrgAdmin', component: () => import('@/views/OrgAdminView.vue'), meta: { title: '用户与部门', perm: 'sys:user:list' } },
         { path: 'admin/roles', name: 'RoleAdmin', component: () => import('@/views/RoleAdminView.vue'), meta: { title: '角色权限', perm: 'sys:role:list' } },

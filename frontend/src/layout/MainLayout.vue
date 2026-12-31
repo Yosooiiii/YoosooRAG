@@ -37,9 +37,21 @@
             <template #icon><FileEditIcon /></template>
             AI 公文与合规
           </t-menu-item>
+          <t-menu-item value="/contracts">
+            <template #icon><CatalogIcon /></template>
+            合同模板管理
+          </t-menu-item>
+          <t-menu-item value="/contract-studio">
+            <template #icon><FileEditIcon /></template>
+            可视化合同画板
+          </t-menu-item>
           <t-menu-item value="/approvals">
             <template #icon><TaskCheckedIcon /></template>
             OA 审批中心
+          </t-menu-item>
+          <t-menu-item value="/oa/form-designer">
+            <template #icon><CatalogIcon /></template>
+            动态表单设计器
           </t-menu-item>
           <t-menu-item v-if="authStore.hasPerm('oa:process:design')" value="/oa/designer">
             <template #icon><ForkIcon /></template>
@@ -152,7 +164,7 @@
         </div>
       </t-header>
 
-      <t-content class="ys-content" :class="{ 'ys-content-flush': route.path === '/chat' || route.path === '/doc-studio' || route.path === '/oa/designer' }">
+      <t-content class="ys-content" :class="{ 'ys-content-flush': route.path === '/chat' || route.path === '/doc-studio' || route.path === '/oa/designer' || route.path === '/oa/form-designer' || route.path.startsWith('/contract-studio') }">
         <router-view />
       </t-content>
     </t-layout>

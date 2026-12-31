@@ -45,6 +45,10 @@
             <template #icon><DownloadIcon /></template>
             导出 CSV
           </t-button>
+          <t-button theme="primary" variant="outline" @click="flowCopilotVisible = true">
+            <template #icon><SecuredIcon /></template>
+            AI 流程管家
+          </t-button>
           <t-button theme="primary" @click="openNewDrawer">
             <template #icon><AddIcon /></template>
             发起审批
@@ -212,8 +216,8 @@
 
     <t-dialog
       v-model:visible="newDrawerVisible"
-      header="发起 OA 审批单"
-      width="640px"
+      :header="resubmittingOrderId ? '修改并重新提交审批单' : '发起 OA 审批单'"
+      width="660px"
       placement="center"
       :close-btn="true"
     >
@@ -225,6 +229,8 @@
             <t-radio-button value="LEAVE">考勤请假</t-radio-button>
             <t-radio-button value="PURCHASE">物资采购</t-radio-button>
             <t-radio-button value="CONTRACT">合同用印</t-radio-button>
+            <t-radio-button value="MAJOR_CONTRACT">重大合同会签</t-radio-button>
+            <t-radio-button value="CUSTOM">动态表单</t-radio-button>
           </t-radio-group>
         </t-form-item>
 
@@ -277,13 +283,81 @@
           </div>
         </template>
 
-        <template v-else-if="newForm.bizType === 'CONTRACT'">
+        <template v-else-if="newForm.bizType === 'CONTRACT' || newForm.bizType === 'MAJOR_CONTRACT'">
           <t-form-item label="合同标的金额（元）">
             <t-input-number v-model="newForm.amount" theme="normal" :min="0.01" :decimal-places="2" style="width: 100%" />
           </t-form-item>
           <t-form-item label="合同对方与核心付款条款">
             <t-input v-model="newForm.itemSpec" placeholder="如 某某科技有限公司 · 签约预付 30%，验收后付清尾款" />
           </t-form-item>
+        </template>
+
+        <template v-else-if="newForm.bizType === 'CUSTOM'">
+          <t-form-item label="选择动态表单模板">
+            <t-select
+              v-model="newForm.formTemplateId"
+              placeholder="选择已发布的低代码动态表单"
+              @change="onDynamicFormChange"
+            >
+              <t-option
+                v-for="f in dynamicForms"
+                :key="f.id"
+                :value="f.id"
+                :label="`${f.name} (v${f.version})`"
+              />
+            </t-select>
+          </t-form-item>
+
+          <div v-if="activeDynamicFields.length > 0" class="dyn-form-grid">
+            <t-form-item
+              v-for="field in activeDynamicFields"
+              :key="field.key"
+              :label="field.label"
+              :required-mark="field.required"
+              :style="{ gridColumn: field.width === 'full' ? 'span 2' : 'span 1' }"
+            >
+              <t-input
+                v-if="field.type === 'input'"
+                v-model="dynamicFormValues[field.key]"
+                :placeholder="field.placeholder || '请输入'"
+              />
+              <t-textarea
+                v-else-if="field.type === 'textarea'"
+                v-model="dynamicFormValues[field.key]"
+                :placeholder="field.placeholder || '请输入说明'"
+                :autosize="{ minRows: 2, maxRows: 4 }"
+              />
+              <t-input-number
+                v-else-if="field.type === 'number'"
+                v-model="dynamicFormValues[field.key]"
+                theme="normal"
+                :min="field.min ?? 0"
+                style="width: 100%"
+              />
+              <t-select
+                v-else-if="field.type === 'select'"
+                v-model="dynamicFormValues[field.key]"
+                :placeholder="field.placeholder || '请选择'"
+              >
+                <t-option v-for="opt in field.options || []" :key="opt" :value="opt" :label="opt" />
+              </t-select>
+              <t-radio-group
+                v-else-if="field.type === 'radio'"
+                v-model="dynamicFormValues[field.key]"
+              >
+                <t-radio v-for="opt in field.options || []" :key="opt" :value="opt">{{ opt }}</t-radio>
+              </t-radio-group>
+              <t-date-picker
+                v-else-if="field.type === 'date'"
+                v-model="dynamicFormValues[field.key]"
+                style="width: 100%"
+              />
+              <t-switch
+                v-else-if="field.type === 'switch'"
+                v-model="dynamicFormValues[field.key]"
+              />
+            </t-form-item>
+          </div>
         </template>
 
         <template v-else>
@@ -424,6 +498,16 @@
           <div class="meta-item">
             <span class="meta-label">提交时间</span>
             <span class="meta-value mono">{{ formatDateTime(activeOrder.createdAt) }}</span>
+          </div>
+        </div>
+
+        <div v-if="activeFormDataEntries.length > 0" class="detail-block">
+          <span class="block-label">动态表单结构化字段</span>
+          <div class="meta-grid">
+            <div v-for="entry in activeFormDataEntries" :key="entry.key" class="meta-item">
+              <span class="meta-label">{{ entry.label }}</span>
+              <span class="meta-value">{{ entry.value }}</span>
+            </div>
           </div>
         </div>
 
@@ -568,6 +652,10 @@
               <template #icon><CheckCircleIcon /></template>
               同意通过
             </t-button>
+            <t-button theme="warning" variant="outline" :loading="processingTask" @click="returnTask">
+              <template #icon><RollbackIcon /></template>
+              退回修改
+            </t-button>
             <t-button theme="danger" variant="outline" :loading="processingTask" @click="completeTask(false)">
               <template #icon><CloseCircleIcon /></template>
               驳回单据
@@ -618,21 +706,36 @@
         </div>
 
         <div
-          v-else-if="(activeOrder.status === 'REJECTED' || activeOrder.status === 'WITHDRAWN') && activeOrder.applicantId === authStore.user?.userId"
+          v-else-if="(activeOrder.status === 'RETURNED' || activeOrder.status === 'WITHDRAWN') && (activeOrder.applicantId === authStore.user?.userId || authStore.user?.roleCode === 'ADMIN')"
           class="withdraw-bar"
         >
-          <t-button theme="primary" variant="outline" @click="resubmitFromOrder(activeOrder)">
+          <t-button theme="primary" @click="resubmitFromOrder(activeOrder, true)">
+            <template #icon><RefreshIcon /></template>
+            原单修改并重提
+          </t-button>
+        </div>
+
+        <div
+          v-else-if="activeOrder.status === 'REJECTED' && activeOrder.applicantId === authStore.user?.userId"
+          class="withdraw-bar"
+        >
+          <t-button theme="primary" variant="outline" @click="resubmitFromOrder(activeOrder, false)">
             <template #icon><AddIcon /></template>
             复制并重新发起
           </t-button>
         </div>
       </div>
     </t-drawer>
+
+    <FlowCopilotDrawer
+      v-model:visible="flowCopilotVisible"
+      @action-executed="onCopilotActionExecuted"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin, type PrimaryTableCol, type RowEventContext, type TabValue } from 'tdesign-vue-next'
 import {
@@ -653,6 +756,7 @@ import {
   UploadIcon
 } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
+import FlowCopilotDrawer from '@/components/FlowCopilotDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
 import type {
   ApprovalTaskVO,
@@ -704,12 +808,15 @@ const pagination = reactive({
 })
 
 const newDrawerVisible = ref(false)
+const flowCopilotVisible = ref(false)
+const resubmittingOrderId = ref<number | null>(null)
 const submittingOrder = ref(false)
 const uploadingAttach = ref(false)
 const attachInputRef = ref<HTMLInputElement | null>(null)
 const newForm = reactive({
   bizType: 'EXPENSE',
   processKey: '',
+  formTemplateId: undefined as number | undefined,
   title: '',
   amount: 1200,
   city: '上海',
@@ -720,6 +827,101 @@ const newForm = reactive({
   ccUserIds: [] as number[],
   attachments: [] as OaAttachment[]
 })
+
+interface DynamicFormField {
+  key: string
+  label: string
+  type: 'input' | 'textarea' | 'number' | 'select' | 'radio' | 'date' | 'switch'
+  required?: boolean
+  placeholder?: string
+  options?: string[]
+  defaultValue?: any
+  width?: 'half' | 'full'
+  min?: number
+}
+
+interface DynamicFormTemplate {
+  id: number
+  formCode: string
+  name: string
+  processKey?: string
+  schemaJson: string
+  version: number
+}
+
+const dynamicForms = ref<DynamicFormTemplate[]>([])
+const dynamicFormValues = reactive<Record<string, any>>({})
+
+const activeDynamicFields = computed<DynamicFormField[]>(() => {
+  const tpl = dynamicForms.value.find((f) => f.id === newForm.formTemplateId)
+  if (!tpl) return []
+  try {
+    const parsed = JSON.parse(tpl.schemaJson)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+})
+
+const activeFormDataEntries = computed(() => {
+  if (!activeOrder.value?.formDataJson) return []
+  try {
+    const raw = JSON.parse(activeOrder.value.formDataJson)
+    if (!raw || typeof raw !== 'object') return []
+    const tpl = dynamicForms.value.find((f) => f.id === activeOrder.value?.formTemplateId)
+    const labelMap: Record<string, string> = {}
+    if (tpl) {
+      try {
+        const schema = JSON.parse(tpl.schemaJson)
+        if (Array.isArray(schema)) {
+          schema.forEach((f: any) => {
+            if (f?.key && f?.label) labelMap[f.key] = f.label
+          })
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return Object.entries(raw).map(([k, v]) => ({
+      key: k,
+      label: labelMap[k] || k,
+      value: typeof v === 'boolean' ? (v ? '是' : '否') : String(v ?? '-')
+    }))
+  } catch {
+    return []
+  }
+})
+
+async function loadDynamicForms() {
+  try {
+    const { data } = await request.get<ApiResult<DynamicFormTemplate[]>>('/oa/forms/enabled')
+    dynamicForms.value = data.data || []
+  } catch {
+    dynamicForms.value = []
+  }
+}
+
+function onDynamicFormChange(val: any) {
+  Object.keys(dynamicFormValues).forEach((k) => delete dynamicFormValues[k])
+  const tpl = dynamicForms.value.find((f) => f.id === val)
+  if (!tpl) return
+  if (tpl.processKey) {
+    newForm.processKey = tpl.processKey
+  }
+  if (!newForm.title.trim()) {
+    newForm.title = `${tpl.name}申请`
+  }
+  try {
+    const fields: DynamicFormField[] = JSON.parse(tpl.schemaJson)
+    fields.forEach((f) => {
+      if (f.defaultValue !== undefined) {
+        dynamicFormValues[f.key] = f.defaultValue
+      }
+    })
+  } catch {
+    // ignore
+  }
+}
 
 const detailVisible = ref(false)
 const activeOrder = ref<OaApprovalOrder | null>(null)
@@ -963,8 +1165,11 @@ async function batchApproveSelected() {
 }
 
 function openNewDrawer() {
+  resubmittingOrderId.value = null
   newForm.bizType = 'EXPENSE'
   newForm.processKey = ''
+  newForm.formTemplateId = undefined
+  Object.keys(dynamicFormValues).forEach((k) => delete dynamicFormValues[k])
   newForm.title = ''
   newForm.amount = 1200
   newForm.city = '上海'
@@ -1024,12 +1229,13 @@ async function downloadAttachment(att: OaAttachment) {
   URL.revokeObjectURL(url)
 }
 
-function resubmitFromOrder(order: OaApprovalOrder) {
+function resubmitFromOrder(order: OaApprovalOrder, inplace = false) {
   detailVisible.value = false
   openNewDrawer()
+  resubmittingOrderId.value = inplace ? order.id : null
   newForm.bizType = order.bizType
   newForm.processKey = order.processKey || ''
-  newForm.title = order.title.endsWith('（重提）') ? order.title : `${order.title}（重提）`
+  newForm.title = inplace ? order.title : (order.title.endsWith('（重提）') ? order.title : `${order.title}（重提）`)
   newForm.amount = Number(order.amount || 0)
   newForm.city = order.city || ''
   newForm.days = order.days || 1
@@ -1051,20 +1257,29 @@ async function submitOrder() {
   }
   submittingOrder.value = true
   try {
-    const { data } = await request.post<ApiResult<OaApprovalOrder>>('/oa/approvals', {
+    const payload = {
       bizType: newForm.bizType,
       processKey: newForm.processKey || undefined,
+      formTemplateId: newForm.bizType === 'CUSTOM' ? newForm.formTemplateId : undefined,
+      formDataJson: newForm.bizType === 'CUSTOM' ? JSON.stringify(dynamicFormValues) : undefined,
       title: newForm.title.trim(),
-      amount: newForm.bizType === 'LEAVE' ? 0 : newForm.amount,
+      amount: newForm.bizType === 'LEAVE' || newForm.bizType === 'CUSTOM' ? 0 : newForm.amount,
       city: newForm.bizType === 'EXPENSE' ? newForm.city.trim() : null,
-      days: newForm.bizType === 'PURCHASE' || newForm.bizType === 'CONTRACT' ? 1 : newForm.days,
+      days: newForm.bizType === 'PURCHASE' || newForm.bizType === 'CONTRACT' || newForm.bizType === 'MAJOR_CONTRACT' ? 1 : newForm.days,
       leaveType: newForm.bizType === 'LEAVE' ? newForm.leaveType : null,
-      itemSpec: newForm.bizType === 'PURCHASE' || newForm.bizType === 'CONTRACT' ? newForm.itemSpec.trim() : null,
+      itemSpec: newForm.bizType === 'PURCHASE' || newForm.bizType === 'CONTRACT' || newForm.bizType === 'MAJOR_CONTRACT' ? newForm.itemSpec.trim() : null,
       reason: newForm.reason.trim(),
       attachmentsJson: newForm.attachments.length > 0 ? JSON.stringify(newForm.attachments) : null,
       ccUserIds: newForm.ccUserIds.length > 0 ? newForm.ccUserIds.join(',') : null
-    })
-    MessagePlugin.success(`单据 ${data.data.orderNo} 已提交，AI 预审评级：${riskMeta(data.data.aiRiskLevel).label}`)
+    }
+    const url = resubmittingOrderId.value ? `/oa/approvals/${resubmittingOrderId.value}/resubmit` : '/oa/approvals'
+    const { data } = await request.post<ApiResult<OaApprovalOrder>>(url, payload)
+    MessagePlugin.success(
+      resubmittingOrderId.value
+        ? `单据 ${data.data.orderNo} 已修改重提，AI 预审将在后台异步刷新`
+        : `单据 ${data.data.orderNo} 已提交，AI 预审将在后台异步执行`
+    )
+    resubmittingOrderId.value = null
     newDrawerVisible.value = false
     activeTab.value = 'mine'
     await Promise.all([loadCurrent(), loadProcesses()])
@@ -1074,9 +1289,76 @@ async function submitOrder() {
   }
 }
 
+async function onCopilotActionExecuted() {
+  await Promise.all([loadCurrent(), loadProcesses()])
+}
+
+async function returnTask() {
+  if (!activeTask.value) return
+  processingTask.value = true
+  try {
+    const { data } = await request.post<ApiResult<OaApprovalOrder>>(
+      `/oa/approvals/tasks/${activeTask.value.taskId}/return`,
+      { approved: false, comment: taskComment.value.trim() || '请补充材料后重新提交' }
+    )
+    activeOrder.value = data.data
+    taskComment.value = ''
+    MessagePlugin.success('已退回给申请人修改重提')
+    await Promise.all([loadCurrent(), loadTimeline(data.data.id), loadDiagram(data.data.id)])
+  } finally {
+    processingTask.value = false
+  }
+}
+
 function onRowClick(ctx: RowEventContext<OaApprovalOrder>) {
   openDetail(ctx.row)
 }
+
+let auditPollTimer: number | null = null
+
+function stopAuditPolling() {
+  if (auditPollTimer !== null) {
+    window.clearInterval(auditPollTimer)
+    auditPollTimer = null
+  }
+}
+
+function startAuditPollingIfNeeded(order: OaApprovalOrder) {
+  stopAuditPolling()
+  if ((order.aiRiskLevel || '').toUpperCase() !== 'AUDITING') {
+    return
+  }
+  let attempts = 0
+  auditPollTimer = window.setInterval(async () => {
+    attempts++
+    if (!detailVisible.value || !activeOrder.value || activeOrder.value.id !== order.id || attempts > 8) {
+      stopAuditPolling()
+      return
+    }
+    try {
+      const { data } = await request.get<ApiResult<OaApprovalOrder>>(`/oa/approvals/${order.id}`)
+      if (data.data) {
+        activeOrder.value = data.data
+        if ((data.data.aiRiskLevel || '').toUpperCase() !== 'AUDITING') {
+          stopAuditPolling()
+          await loadCurrent()
+        }
+      }
+    } catch {
+      stopAuditPolling()
+    }
+  }, 2500)
+}
+
+watch(detailVisible, (open) => {
+  if (!open) {
+    stopAuditPolling()
+  }
+})
+
+onBeforeUnmount(() => {
+  stopAuditPolling()
+})
 
 async function openDetail(order: OaApprovalOrder) {
   activeOrder.value = order
@@ -1085,6 +1367,7 @@ async function openDetail(order: OaApprovalOrder) {
   diagram.value = null
   detailVisible.value = true
   await Promise.all([loadTimeline(order.id), loadDiagram(order.id)])
+  startAuditPollingIfNeeded(order)
 }
 
 async function loadDiagram(orderId: number) {
@@ -1354,8 +1637,16 @@ onMounted(async () => {
   if (route.query.risk) {
     filters.riskLevel = String(route.query.risk)
   }
-  await Promise.all([loadCurrent(), loadProcesses(), loadUsersForTransfer()])
-  if (route.query.prefillTitle) {
+  await Promise.all([loadCurrent(), loadProcesses(), loadUsersForTransfer(), loadDynamicForms()])
+  if (route.query.fromContract === '1') {
+    openNewDrawer()
+    const biz = String(route.query.bizType || 'CONTRACT')
+    newForm.bizType = biz === 'MAJOR_CONTRACT' ? 'MAJOR_CONTRACT' : 'CONTRACT'
+    newForm.title = String(route.query.title || '合同用印审批')
+    newForm.amount = Number(route.query.amount || 50000)
+    newForm.itemSpec = String(route.query.itemSpec || '')
+    newForm.reason = '源自可视化合同画板一键发起，请结合合同条款与预算进行合规审批。'
+  } else if (route.query.prefillTitle) {
     openNewDrawer()
     newForm.title = String(route.query.prefillTitle)
     const biz = String(route.query.prefillBizType || '')
@@ -1404,6 +1695,17 @@ onMounted(async () => {
 .time-cell {
   font-size: 12.5px;
   color: var(--ys-ink-muted);
+}
+
+.dyn-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
 }
 
 .oa-modal-scroll {

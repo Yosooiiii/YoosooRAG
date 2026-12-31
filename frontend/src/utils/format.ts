@@ -48,7 +48,9 @@ export function bizTypeLabel(type?: string): string {
     EXPENSE: '差旅报销',
     LEAVE: '考勤请假',
     PURCHASE: '物资采购',
-    CONTRACT: '合同用印'
+    CONTRACT: '合同用印',
+    MAJOR_CONTRACT: '重大合同会签',
+    CUSTOM: '动态表单'
   }
   return type ? map[type] || type : '-'
 }
@@ -68,6 +70,7 @@ export function orderStatusMeta(status?: string): { label: string; theme: 'warni
     PENDING: { label: '审批中', theme: 'warning' },
     APPROVED: { label: '已通过', theme: 'success' },
     REJECTED: { label: '已驳回', theme: 'danger' },
+    RETURNED: { label: '待修改重提', theme: 'warning' },
     WITHDRAWN: { label: '已撤回', theme: 'default' }
   }
   return (status && map[status]) || { label: status || '-', theme: 'default' }
@@ -78,6 +81,7 @@ export function riskMeta(level?: string): { label: string; cls: string } {
   if (upper === 'LOW') return { label: '低风险', cls: 'ys-risk-low' }
   if (upper === 'MEDIUM') return { label: '中风险', cls: 'ys-risk-medium' }
   if (upper === 'HIGH') return { label: '高风险', cls: 'ys-risk-high' }
+  if (upper === 'AUDITING') return { label: 'AI 异步预审中', cls: 'ys-risk-medium' }
   return { label: '待评估', cls: 'ys-risk-unknown' }
 }
 

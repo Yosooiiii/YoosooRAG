@@ -1,11 +1,9 @@
 package com.yosoo.rag.common.aspect;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
-import com.github.benmanes.caffeine.cache.Expiry;
 import com.yosoo.rag.common.annotation.PreventDuplicate;
 import com.yosoo.rag.common.api.ErrorCode;
+import com.yosoo.rag.common.cache.DistributedStateStore;
 import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.common.security.SecurityContextHelper;
@@ -26,7 +24,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 @Aspect
 @Component
@@ -34,26 +31,7 @@ import java.util.concurrent.TimeUnit;
 public class PreventDuplicateAspect {
 
     private final ObjectMapper objectMapper;
-
-    private final Cache<String, Long> locks = Caffeine.newBuilder()
-            .maximumSize(20_000)
-            .expireAfter(new Expiry<String, Long>() {
-                @Override
-                public long expireAfterCreate(String key, Long ttlNanos, long currentTime) {
-                    return ttlNanos;
-                }
-
-                @Override
-                public long expireAfterUpdate(String key, Long ttlNanos, long currentTime, long currentDuration) {
-                    return currentDuration;
-                }
-
-                @Override
-                public long expireAfterRead(String key, Long ttlNanos, long currentTime, long currentDuration) {
-                    return currentDuration;
-                }
-            })
-            .build();
+    private final DistributedStateStore stateStore;
 
     @Around("@annotation(preventDuplicate)")
     public Object around(ProceedingJoinPoint pjp, PreventDuplicate preventDuplicate) throws Throwable {
@@ -65,8 +43,7 @@ public class PreventDuplicateAspect {
         String argsHash = hashArgs(pjp.getArgs());
         String lockKey = userKey + ":" + uri + ":" + argsHash;
 
-        long ttlNanos = TimeUnit.SECONDS.toNanos(Math.max(1, preventDuplicate.seconds()));
-        if (locks.asMap().putIfAbsent(lockKey, ttlNanos) != null) {
+        if (!stateStore.tryAcquireLock(lockKey, Math.max(1, preventDuplicate.seconds()))) {
             throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT);
         }
         return pjp.proceed();

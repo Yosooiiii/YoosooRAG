@@ -1,6 +1,8 @@
 package com.yosoo.rag.module.rag.pipeline;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.yosoo.rag.common.config.YosooProperties;
 import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.module.rag.dto.RagCitation;
@@ -24,6 +26,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -53,6 +56,46 @@ public class HybridRetriever {
     private final YosooProperties properties;
     private final ObjectProvider<VectorStore> vectorStoreProvider;
 
+    /**
+     * 高并发读优化：缓存全量文档元数据与切片快照（5分钟 TTL），
+     * 避免每次 RAG 检索 / AI 预审都对 kb_chunk 和 kb_document 执行全表扫描。
+     * 文档增删改/切片编辑/重索引时通过 evictCorpusCache() 主动失效。
+     */
+    private final Cache<String, List<KnowledgeDoc>> docsSnapshotCache = Caffeine.newBuilder()
+            .maximumSize(4)
+            .expireAfterWrite(5, TimeUnit.MINUTES)
+            .recordStats()
+            .build();
+
+    private final Cache<String, List<KbChunk>> chunksSnapshotCache = Caffeine.newBuilder()
+            .maximumSize(4)
+            .expireAfterWrite(5, TimeUnit.MINUTES)
+            .recordStats()
+            .build();
+
+    public void evictCorpusCache() {
+        docsSnapshotCache.invalidateAll();
+        chunksSnapshotCache.invalidateAll();
+    }
+
+    private List<KnowledgeDoc> getAllDocsCached() {
+        List<KnowledgeDoc> cached = docsSnapshotCache.get("ALL", k -> docMapper.selectList(null));
+        return cached != null ? cached : List.of();
+    }
+
+    private List<KbChunk> getChunksCached(Set<Long> categoryIds) {
+        List<KbChunk> all = chunksSnapshotCache.get("ALL", k -> chunkMapper.selectList(null));
+        if (all == null || all.isEmpty()) {
+            return List.of();
+        }
+        if (categoryIds == null || categoryIds.isEmpty()) {
+            return all;
+        }
+        return all.stream()
+                .filter(c -> c.getCategoryId() != null && categoryIds.contains(c.getCategoryId()))
+                .toList();
+    }
+
     public List<RagCitation> retrieve(String query, LoginUser user, Long categoryId) {
         return retrieve(query, user, categoryId != null ? Set.of(categoryId) : Set.of(), null, null);
     }
@@ -66,16 +109,12 @@ public class HybridRetriever {
                 ? Math.min(topKOverride, 20)
                 : Math.max(1, sysConfigService.getInt("rag.top_k", properties.getAi().getTopK()));
 
-        LambdaQueryWrapper<KbChunk> wrapper = new LambdaQueryWrapper<>();
-        if (categoryIds != null && !categoryIds.isEmpty()) {
-            wrapper.in(KbChunk::getCategoryId, categoryIds);
-        }
-        List<KbChunk> rawChunks = chunkMapper.selectList(wrapper);
+        List<KbChunk> rawChunks = getChunksCached(categoryIds);
         if (rawChunks.isEmpty()) {
             return List.of();
         }
 
-        Map<Long, KnowledgeDoc> docMap = docMapper.selectList(null).stream()
+        Map<Long, KnowledgeDoc> docMap = getAllDocsCached().stream()
                 .filter(doc -> isDocEffective(doc) && aclFilterBuilder.canAccess(doc, user))
                 .collect(Collectors.toMap(KnowledgeDoc::getId, d -> d, (a, b) -> a));
 
@@ -156,14 +195,10 @@ public class HybridRetriever {
                 ? Math.min(req.getTopK(), 20)
                 : Math.max(1, sysConfigService.getInt("rag.top_k", properties.getAi().getTopK()));
 
-        LambdaQueryWrapper<KbChunk> wrapper = new LambdaQueryWrapper<>();
-        if (req.getCategoryId() != null) {
-            wrapper.eq(KbChunk::getCategoryId, req.getCategoryId());
-        }
-        List<KbChunk> rawChunks = chunkMapper.selectList(wrapper);
+        List<KbChunk> rawChunks = getChunksCached(req.getCategoryId() != null ? Set.of(req.getCategoryId()) : Set.of());
         int totalChunksScanned = rawChunks.size();
 
-        Map<Long, KnowledgeDoc> docMap = docMapper.selectList(null).stream()
+        Map<Long, KnowledgeDoc> docMap = getAllDocsCached().stream()
                 .filter(doc -> isDocEffective(doc) && aclFilterBuilder.canAccess(doc, simulatedUser))
                 .collect(Collectors.toMap(KnowledgeDoc::getId, d -> d, (a, b) -> a));
 

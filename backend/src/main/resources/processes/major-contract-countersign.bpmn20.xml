@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:flowable="http://flowable.org/bpmn"
+             targetNamespace="http://yosoo.com/oa/processes">
+
+    <!--
+      重大项目/合同并行会签审批流 (BPMN 2.0)
+      发起申请 -> [ServiceTask: AI合规预审] -> [并行分叉网关]
+                                                ├─ 部门经理业务审核
+                                                └─ 财务部预算与条款会签
+                                              -> [并行汇聚网关] -> [排他网关: 是否全票通过?] -> 通过 / 驳回
+    -->
+    <process id="majorContractCountersignProcess" name="重大合同并行会签审批流（AI预审+双线会签）" isExecutable="true">
+
+        <startEvent id="startEvent" name="发起重大合同会签"/>
+        <sequenceFlow id="f_start_ai" sourceRef="startEvent" targetRef="aiComplianceAuditTask"/>
+
+        <serviceTask id="aiComplianceAuditTask"
+                     name="AI 制度与条款合规预审"
+                     flowable:delegateExpression="${aiComplianceAuditDelegate}"/>
+        <sequenceFlow id="f_ai_fork" sourceRef="aiComplianceAuditTask" targetRef="countersignForkGateway"/>
+
+        <parallelGateway id="countersignForkGateway" name="并行会签分叉"/>
+        <sequenceFlow id="f_fork_mgr" sourceRef="countersignForkGateway" targetRef="managerCountersignTask"/>
+        <sequenceFlow id="f_fork_fin" sourceRef="countersignForkGateway" targetRef="financeCountersignTask"/>
+
+        <userTask id="managerCountersignTask"
+                  name="业务部门负责人会签"
+                  flowable:candidateGroups="MANAGER,ADMIN"/>
+        <sequenceFlow id="f_mgr_join" sourceRef="managerCountersignTask" targetRef="countersignJoinGateway"/>
+
+        <userTask id="financeCountersignTask"
+                  name="财务部预算与风控会签"
+                  flowable:candidateGroups="FINANCE,ADMIN"/>
+        <sequenceFlow id="f_fin_join" sourceRef="financeCountersignTask" targetRef="countersignJoinGateway"/>
+
+        <parallelGateway id="countersignJoinGateway" name="会签意见汇聚"/>
+        <sequenceFlow id="f_join_gw" sourceRef="countersignJoinGateway" targetRef="countersignDecisionGateway"/>
+
+        <exclusiveGateway id="countersignDecisionGateway" name="会签结果判定"/>
+        <sequenceFlow id="f_pass" name="会签全票通过" sourceRef="countersignDecisionGateway" targetRef="endApproved">
+            <conditionExpression xsi:type="tFormalExpression">${!anyRejected}</conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="f_reject" name="任一方驳回" sourceRef="countersignDecisionGateway" targetRef="endRejected">
+            <conditionExpression xsi:type="tFormalExpression">${anyRejected}</conditionExpression>
+        </sequenceFlow>
+
+        <endEvent id="endApproved" name="会签通过"/>
+        <endEvent id="endRejected" name="会签驳回"/>
+    </process>
+</definitions>

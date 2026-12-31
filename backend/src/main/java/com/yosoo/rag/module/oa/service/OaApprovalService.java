@@ -1,12 +1,14 @@
 package com.yosoo.rag.module.oa.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yosoo.rag.common.api.ErrorCode;
 import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.module.audit.dto.ComplianceAuditResult;
 import com.yosoo.rag.module.audit.service.AiComplianceAuditService;
+import com.yosoo.rag.module.audit.service.AsyncComplianceAuditRunner;
 import com.yosoo.rag.module.monitor.service.AlertWebhookService;
 import com.yosoo.rag.module.oa.dto.ApprovalTaskVO;
 import com.yosoo.rag.module.oa.dto.BatchCompleteRequest;
@@ -19,8 +21,10 @@ import com.yosoo.rag.module.oa.dto.SubmitApprovalRequest;
 import com.yosoo.rag.module.oa.dto.TransferTaskRequest;
 import com.yosoo.rag.module.oa.dto.WorkflowGraphDTO;
 import com.yosoo.rag.module.oa.entity.OaApprovalOrder;
+import com.yosoo.rag.module.oa.entity.OaFormTemplate;
 import com.yosoo.rag.module.oa.entity.OaProcessModel;
 import com.yosoo.rag.module.oa.mapper.OaApprovalOrderMapper;
+import com.yosoo.rag.module.oa.mapper.OaFormTemplateMapper;
 import com.yosoo.rag.module.oa.mapper.OaProcessModelMapper;
 import com.yosoo.rag.module.system.entity.SysDept;
 import com.yosoo.rag.module.system.entity.SysUser;
@@ -33,6 +37,7 @@ import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.EndEvent;
 import org.flowable.bpmn.model.ExclusiveGateway;
 import org.flowable.bpmn.model.FlowElement;
+import org.flowable.bpmn.model.ParallelGateway;
 import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.StartEvent;
@@ -53,6 +58,8 @@ import org.flowable.task.api.history.HistoricTaskInstance;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -86,6 +93,7 @@ public class OaApprovalService {
 
     private final OaApprovalOrderMapper orderMapper;
     private final OaProcessModelMapper processModelMapper;
+    private final OaFormTemplateMapper formTemplateMapper;
     private final SysUserMapper userMapper;
     private final SysDeptMapper deptMapper;
     private final RepositoryService repositoryService;
@@ -93,6 +101,7 @@ public class OaApprovalService {
     private final TaskService taskService;
     private final HistoryService historyService;
     private final AiComplianceAuditService auditService;
+    private final AsyncComplianceAuditRunner asyncComplianceAuditRunner;
     private final AuditLogService auditLogService;
     private final NotificationService notificationService;
     private final ObjectProvider<AlertWebhookService> alertWebhookProvider;
@@ -101,12 +110,16 @@ public class OaApprovalService {
     @Transactional(rollbackFor = Exception.class)
     public OaApprovalOrder submitOrder(SubmitApprovalRequest req, LoginUser user) {
         String bizType = StringUtils.hasText(req.getBizType()) ? req.getBizType().trim().toUpperCase() : "EXPENSE";
+        OaFormTemplate formTpl = req.getFormTemplateId() != null
+                ? formTemplateMapper.selectById(req.getFormTemplateId()) : null;
         String processKey = StringUtils.hasText(req.getProcessKey())
                 ? req.getProcessKey().trim()
-                : resolveProcessKey(bizType);
+                : (formTpl != null && StringUtils.hasText(formTpl.getProcessKey())
+                        ? formTpl.getProcessKey().trim()
+                        : resolveProcessKey(bizType));
 
         BigDecimal amount = req.getAmount() != null ? req.getAmount() : BigDecimal.ZERO;
-        if (("EXPENSE".equals(bizType) || "PURCHASE".equals(bizType) || "CONTRACT".equals(bizType))
+        if (("EXPENSE".equals(bizType) || "PURCHASE".equals(bizType) || "CONTRACT".equals(bizType) || "MAJOR_CONTRACT".equals(bizType))
                 && amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "报销、采购与合同用印单据申请金额必须大于 0");
         }
@@ -127,6 +140,8 @@ public class OaApprovalService {
         order.setLeaveType(req.getLeaveType());
         order.setItemSpec(req.getItemSpec());
         order.setReason(req.getReason());
+        order.setFormTemplateId(req.getFormTemplateId());
+        order.setFormDataJson(req.getFormDataJson());
         order.setAttachmentsJson(req.getAttachmentsJson());
         order.setCcUserIds(normalizeCcUserIds(req.getCcUserIds()));
         order.setProcessKey(processKey);
@@ -135,11 +150,17 @@ public class OaApprovalService {
         order.setUpdatedAt(now);
         orderMapper.insert(order);
 
+        String directManager = resolveDirectManagerUsername(user);
         Map<String, Object> variables = new HashMap<>();
         variables.put("orderId", order.getId());
         variables.put("amount", amount.doubleValue());
         variables.put("days", days);
         variables.put("applicantId", user.getUserId());
+        variables.put("applicantUsername", user.getUsername());
+        variables.put("directManager", directManager);
+        variables.put("asyncAuditMode", true);
+        variables.put("anyRejected", false);
+        injectDynamicFormVariables(variables, req.getFormDataJson());
 
         ProcessInstance instance = runtimeService.startProcessInstanceByKey(
                 processKey, String.valueOf(order.getId()), variables
@@ -151,9 +172,11 @@ public class OaApprovalService {
 
         OaApprovalOrder updated = orderMapper.selectById(order.getId());
         updated.setProcessInstanceId(instance.getProcessInstanceId());
-        updated.setCurrentNode(activeTasks.isEmpty() ? "流程结束" : activeTasks.getFirst().getName());
+        updated.setCurrentNode(formatActiveNodeNames(activeTasks));
         updated.setUpdatedAt(LocalDateTime.now());
         orderMapper.updateById(updated);
+
+        scheduleAsyncAuditAfterCommit(updated.getId(), instance.getProcessInstanceId());
 
         auditLogService.record(
                 user, "OA", "SUBMIT_APPROVAL", updated.getOrderNo(),
@@ -527,7 +550,12 @@ public class OaApprovalService {
             taskService.setAssignee(taskId, user.getUsername());
         }
 
-        taskService.complete(taskId, Map.of("approved", approved));
+        Map<String, Object> completeVars = new HashMap<>();
+        completeVars.put("approved", approved);
+        if (!approved) {
+            completeVars.put("anyRejected", true);
+        }
+        taskService.complete(taskId, completeVars);
 
         ProcessInstance remaining = runtimeService.createProcessInstanceQuery()
                 .processInstanceId(procInstId)
@@ -537,10 +565,22 @@ public class OaApprovalService {
                 : List.of();
 
         if (remaining == null) {
-            order.setStatus(approved ? "APPROVED" : "REJECTED");
-            order.setCurrentNode(approved ? "审批通过" : "审批驳回");
+            Object anyRejVar = null;
+            try {
+                var hvi = historyService.createHistoricVariableInstanceQuery()
+                        .processInstanceId(procInstId)
+                        .variableName("anyRejected")
+                        .singleResult();
+                if (hvi != null) {
+                    anyRejVar = hvi.getValue();
+                }
+            } catch (Exception ignored) {
+            }
+            boolean finalApproved = approved && !Boolean.TRUE.equals(anyRejVar);
+            order.setStatus(finalApproved ? "APPROVED" : "REJECTED");
+            order.setCurrentNode(finalApproved ? "审批通过" : "审批驳回");
         } else {
-            order.setCurrentNode(nextTasks.isEmpty() ? "流转中" : nextTasks.getFirst().getName());
+            order.setCurrentNode(formatActiveNodeNames(nextTasks));
         }
         order.setUpdatedAt(LocalDateTime.now());
         orderMapper.updateById(order);
@@ -683,6 +723,135 @@ public class OaApprovalService {
 
         auditLogService.record(user, "OA", "WITHDRAW_ORDER", order.getOrderNo(), "撤回审批单：" + order.getTitle());
         return order;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public OaApprovalOrder returnTask(String taskId, CompleteTaskRequest req, LoginUser user) {
+        Task task = taskService.createTaskQuery().taskId(taskId).singleResult();
+        if (task == null) {
+            throw new BusinessException(ErrorCode.OA_TASK_NOT_FOUND);
+        }
+        String procInstId = task.getProcessInstanceId();
+        OaApprovalOrder order = orderMapper.selectOne(
+                new LambdaQueryWrapper<OaApprovalOrder>().eq(OaApprovalOrder::getProcessInstanceId, procInstId)
+        );
+        if (order == null) {
+            throw new BusinessException(ErrorCode.OA_ORDER_NOT_FOUND);
+        }
+        assertCanOperateTask(task, order, user);
+
+        String displayName = StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername();
+        String reason = StringUtils.hasText(req.getComment()) ? req.getComment().trim() : "请补充材料后重新提交";
+        String commentText = displayName + " [退回修改]: " + reason;
+        taskService.addComment(taskId, procInstId, commentText);
+
+        ProcessInstance active = runtimeService.createProcessInstanceQuery()
+                .processInstanceId(procInstId)
+                .singleResult();
+        if (active != null) {
+            runtimeService.deleteProcessInstance(procInstId, "审批人退回修改: " + reason);
+        }
+
+        order.setStatus("RETURNED");
+        order.setCurrentNode("待申请人修改重提");
+        order.setUpdatedAt(LocalDateTime.now());
+        orderMapper.updateById(order);
+
+        auditLogService.record(user, "OA", "RETURN_TASK", order.getOrderNo(), commentText);
+        notificationService.notifyUser(
+                order.getApplicantId(),
+                "APPROVAL_RETURNED",
+                "审批被退回修改: " + order.getTitle(),
+                String.format("您的审批单 %s（%s）已被 %s 退回修改，意见：%s。修改后可直接重新提交。",
+                        order.getOrderNo(), order.getBizType(), displayName, reason),
+                "OA_ORDER",
+                order.getId()
+        );
+        return order;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public OaApprovalOrder resubmitOrder(Long orderId, SubmitApprovalRequest req, LoginUser user) {
+        OaApprovalOrder order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw new BusinessException(ErrorCode.OA_ORDER_NOT_FOUND);
+        }
+        if (!user.isAdmin() && !user.getUserId().equals(order.getApplicantId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅申请人或管理员可重新提交该审批单");
+        }
+        if (!"RETURNED".equalsIgnoreCase(order.getStatus()) && !"WITHDRAWN".equalsIgnoreCase(order.getStatus())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "仅「已退回」或「已撤回」状态的单据支持修改重提");
+        }
+
+        String bizType = StringUtils.hasText(req.getBizType()) ? req.getBizType().trim().toUpperCase() : order.getBizType();
+        BigDecimal amount = req.getAmount() != null ? req.getAmount() : order.getAmount();
+        if (("EXPENSE".equals(bizType) || "PURCHASE".equals(bizType) || "CONTRACT".equals(bizType) || "MAJOR_CONTRACT".equals(bizType))
+                && (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "报销、采购与合同类单据申请金额必须大于 0");
+        }
+        int days = (req.getDays() != null && req.getDays() > 0) ? req.getDays() : (order.getDays() != null ? order.getDays() : 1);
+
+        if (StringUtils.hasText(req.getTitle())) {
+            order.setTitle(req.getTitle().trim());
+        }
+        order.setBizType(bizType);
+        order.setAmount(amount != null ? amount : BigDecimal.ZERO);
+        if (req.getCity() != null) order.setCity(req.getCity());
+        order.setDays(days);
+        if (req.getLeaveType() != null) order.setLeaveType(req.getLeaveType());
+        if (req.getItemSpec() != null) order.setItemSpec(req.getItemSpec());
+        if (req.getReason() != null) order.setReason(req.getReason());
+        if (req.getFormTemplateId() != null) order.setFormTemplateId(req.getFormTemplateId());
+        if (req.getFormDataJson() != null) order.setFormDataJson(req.getFormDataJson());
+        if (req.getAttachmentsJson() != null) order.setAttachmentsJson(req.getAttachmentsJson());
+        if (req.getCcUserIds() != null) order.setCcUserIds(normalizeCcUserIds(req.getCcUserIds()));
+
+        String processKey = StringUtils.hasText(req.getProcessKey())
+                ? req.getProcessKey().trim()
+                : (StringUtils.hasText(order.getProcessKey()) ? order.getProcessKey() : resolveProcessKey(bizType));
+        order.setProcessKey(processKey);
+        order.setStatus("PENDING");
+        order.setUpdatedAt(LocalDateTime.now());
+        orderMapper.updateById(order);
+
+        String directManager = resolveDirectManagerUsername(user);
+        Map<String, Object> variables = new HashMap<>();
+        variables.put("orderId", order.getId());
+        variables.put("amount", order.getAmount().doubleValue());
+        variables.put("days", days);
+        variables.put("applicantId", order.getApplicantId());
+        variables.put("applicantUsername", user.getUsername());
+        variables.put("directManager", directManager);
+        variables.put("asyncAuditMode", true);
+        variables.put("anyRejected", false);
+        injectDynamicFormVariables(variables, req.getFormDataJson());
+
+        ProcessInstance instance = runtimeService.startProcessInstanceByKey(
+                processKey, String.valueOf(order.getId()), variables
+        );
+        List<Task> activeTasks = taskService.createTaskQuery()
+                .processInstanceId(instance.getProcessInstanceId())
+                .list();
+
+        OaApprovalOrder updated = orderMapper.selectById(order.getId());
+        updated.setProcessInstanceId(instance.getProcessInstanceId());
+        updated.setCurrentNode(formatActiveNodeNames(activeTasks));
+        updated.setUpdatedAt(LocalDateTime.now());
+        orderMapper.updateById(updated);
+
+        scheduleAsyncAuditAfterCommit(updated.getId(), instance.getProcessInstanceId());
+
+        auditLogService.record(user, "OA", "RESUBMIT_ORDER", updated.getOrderNo(),
+                "修改并重新提交审批单：" + updated.getTitle());
+        notifyActiveTasks(
+                updated,
+                activeTasks,
+                "APPROVAL_TODO",
+                "重新提交的审批待办: " + updated.getTitle(),
+                String.format("%s 修改并重新提交了 %s 审批单（%s），当前节点：%s",
+                        updated.getApplicantName(), bizType, updated.getOrderNo(), updated.getCurrentNode())
+        );
+        return updated;
     }
 
     public void remindOrder(Long orderId, LoginUser user) {
@@ -898,6 +1067,8 @@ public class OaApprovalService {
                     type = "aiAudit";
                 } else if (el instanceof ExclusiveGateway) {
                     type = "exclusiveGateway";
+                } else if (el instanceof ParallelGateway) {
+                    type = "parallelGateway";
                 } else if (el instanceof UserTask ut) {
                     type = "userTask";
                     assignee = ut.getAssignee();
@@ -1039,8 +1210,87 @@ public class OaApprovalService {
             case "LEAVE" -> "leaveApprovalProcess";
             case "PURCHASE" -> "purchaseApprovalProcess";
             case "CONTRACT" -> "contractApprovalProcess";
+            case "MAJOR_CONTRACT" -> "majorContractCountersignProcess";
+            case "CUSTOM" -> "expenseApprovalProcess";
             default -> throw new BusinessException(ErrorCode.BAD_REQUEST, "不支持的审批业务类型: " + bizType);
         };
+    }
+
+    private void injectDynamicFormVariables(Map<String, Object> variables, String formDataJson) {
+        if (!StringUtils.hasText(formDataJson)) {
+            return;
+        }
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(formDataJson, new TypeReference<>() {});
+            for (Map.Entry<String, Object> entry : parsed.entrySet()) {
+                String key = entry.getKey();
+                Object val = entry.getValue();
+                if (!StringUtils.hasText(key) || val == null) {
+                    continue;
+                }
+                if (val instanceof Number || val instanceof Boolean || val instanceof String) {
+                    variables.put("form_" + key.trim(), val);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void scheduleAsyncAuditAfterCommit(Long orderId, String processInstanceId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    asyncComplianceAuditRunner.runAsyncAudit(orderId, processInstanceId);
+                }
+            });
+        } else {
+            asyncComplianceAuditRunner.runAsyncAudit(orderId, processInstanceId);
+        }
+    }
+
+    private String formatActiveNodeNames(List<Task> activeTasks) {
+        if (activeTasks == null || activeTasks.isEmpty()) {
+            return "流程结束";
+        }
+        return activeTasks.stream()
+                .map(Task::getName)
+                .filter(StringUtils::hasText)
+                .distinct()
+                .collect(Collectors.joining(" + "));
+    }
+
+    private String resolveDirectManagerUsername(LoginUser applicant) {
+        if (applicant == null || applicant.getDeptId() == null) {
+            return "";
+        }
+        List<SysDept> allDepts = deptMapper.selectList(null);
+        Map<Long, SysDept> deptMap = allDepts.stream()
+                .collect(Collectors.toMap(SysDept::getId, d -> d, (a, b) -> a));
+
+        Long cursor = applicant.getDeptId();
+        Set<Long> visited = new HashSet<>();
+        while (cursor != null && cursor > 0 && visited.add(cursor)) {
+            SysDept dept = deptMap.get(cursor);
+            List<SysUser> deptManagers = userMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                    .eq(SysUser::getDeptId, cursor)
+                    .eq(SysUser::getEnabled, true)
+                    .in(SysUser::getRoleCode, List.of("MANAGER", "ADMIN"))
+                    .ne(SysUser::getId, applicant.getUserId()));
+            if (!deptManagers.isEmpty()) {
+                if (dept != null && StringUtils.hasText(dept.getLeaderName())) {
+                    String leader = dept.getLeaderName().trim();
+                    for (SysUser candidate : deptManagers) {
+                        if (leader.equals(candidate.getNickname()) || leader.equals(candidate.getUsername())) {
+                            return candidate.getUsername();
+                        }
+                    }
+                }
+                return deptManagers.getFirst().getUsername();
+            }
+            cursor = dept != null ? dept.getParentId() : null;
+        }
+        return "";
     }
 
     private boolean hasCompanyWideAccess(LoginUser user) {

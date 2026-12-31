@@ -135,3 +135,4 @@ docker compose -f docker-compose.prod.yml up -d --build
 10. [10 - 企业级 OA 深度加固、动态多模型路由与 Docker 部署排坑指南](docs/10-oa-enterprise-and-deployment-notes.md)
 11. [11 - 企业级实际落地 100 问深度诊断清单（原稿）](docs/11-enterprise-100-questions.md)
 12. [12 - 系统整体设计思想、上下文工程与全量 Bug 排查复盘台账](docs/12-design-philosophy-and-bugfix-log.md)
+13. [13 - 面试高频深挖手册：AI 流程管家、OA 深度增强与高并发全链路优化实战](docs/13-interview-optimization-and-ai-flow-playbook.md)

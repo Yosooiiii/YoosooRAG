@@ -136,6 +136,24 @@ public class OaApprovalController {
         return Result.ok(approvalService.transferTask(taskId, request, SecurityContextHelper.getCurrentUser()));
     }
 
+    @Operation(summary = "退回审批单至申请人修改重提")
+    @PreventDuplicate(seconds = 3)
+    @AuditLog(module = "OA", action = "RETURN_TASK")
+    @PostMapping("/tasks/{taskId}/return")
+    public Result<OaApprovalOrder> returnToApplicant(@PathVariable String taskId,
+                                                     @Valid @RequestBody CompleteTaskRequest request) {
+        return Result.ok(approvalService.returnTask(taskId, request, SecurityContextHelper.getCurrentUser()));
+    }
+
+    @Operation(summary = "修改并重新提交被退回/已撤回的审批单")
+    @PreventDuplicate(seconds = 3)
+    @AuditLog(module = "OA", action = "RESUBMIT_ORDER")
+    @PostMapping("/{id}/resubmit")
+    public Result<OaApprovalOrder> resubmit(@PathVariable Long id,
+                                            @Valid @RequestBody SubmitApprovalRequest request) {
+        return Result.ok(approvalService.resubmitOrder(id, request, SecurityContextHelper.getCurrentUser()));
+    }
+
     @Operation(summary = "撤回审批单")
     @PostMapping("/{id}/withdraw")
     public Result<OaApprovalOrder> withdraw(@PathVariable Long id) {

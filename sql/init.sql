@@ -327,6 +327,8 @@ CREATE TABLE IF NOT EXISTS oa_approval_order (
     current_node         VARCHAR(64),
     process_key          VARCHAR(64),
     process_instance_id  VARCHAR(64),
+    form_template_id     BIGINT,
+    form_data_json       TEXT,
     attachments_json     TEXT,
     cc_user_ids          VARCHAR(255),
     ai_risk_level        VARCHAR(16)    DEFAULT 'UNKNOWN',
@@ -352,6 +354,37 @@ CREATE TABLE IF NOT EXISTS oa_process_model (
     created_by            VARCHAR(64),
     created_at            TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at            TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS oa_form_template (
+    id             BIGSERIAL PRIMARY KEY,
+    form_code      VARCHAR(64)  NOT NULL UNIQUE,
+    name           VARCHAR(128) NOT NULL,
+    biz_type       VARCHAR(32)  NOT NULL DEFAULT 'CUSTOM',
+    process_key    VARCHAR(64),
+    description    VARCHAR(255),
+    schema_json    TEXT         NOT NULL,
+    enabled        BOOLEAN      NOT NULL DEFAULT TRUE,
+    version        INT          NOT NULL DEFAULT 1,
+    created_by     VARCHAR(64),
+    created_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS doc_contract_template (
+    id                  BIGSERIAL PRIMARY KEY,
+    template_code       VARCHAR(64)  NOT NULL UNIQUE,
+    name                VARCHAR(128) NOT NULL,
+    category            VARCHAR(32)  NOT NULL DEFAULT 'SERVICE',
+    description         VARCHAR(255),
+    page_settings_json  TEXT,
+    blocks_json         TEXT         NOT NULL,
+    variables_json      TEXT,
+    is_builtin          BOOLEAN      NOT NULL DEFAULT FALSE,
+    usage_count         INT          NOT NULL DEFAULT 0,
+    created_by          VARCHAR(64),
+    created_at          TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS ai_agent (
@@ -411,6 +444,14 @@ CREATE INDEX IF NOT EXISTS idx_online_token ON sys_online_session(token_id);
 CREATE INDEX IF NOT EXISTS idx_ai_query_created ON ai_query_log(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_dict_data_type ON sys_dict_data(dict_type);
 CREATE INDEX IF NOT EXISTS idx_file_sha256 ON sys_file_record(sha256);
+CREATE INDEX IF NOT EXISTS idx_oa_order_status_created ON oa_approval_order(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_oa_order_dept_status ON oa_approval_order(dept_id, status);
+CREATE INDEX IF NOT EXISTS idx_oa_order_risk_status ON oa_approval_order(ai_risk_level, status);
+CREATE INDEX IF NOT EXISTS idx_oa_order_no ON oa_approval_order(order_no);
+CREATE INDEX IF NOT EXISTS idx_sys_notif_user_read ON sys_notification(user_id, is_read, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_kb_chunk_category ON kb_chunk(category_id);
+CREATE INDEX IF NOT EXISTS idx_online_user ON sys_online_session(user_id);
+CREATE INDEX IF NOT EXISTS idx_ai_query_user_created ON ai_query_log(user_id, created_at DESC);
 
 INSERT INTO sys_dept (id, parent_id, dept_name, dept_code, leader_name, sort_order) VALUES
     (1, 0, '潍坊总部集团', 'HQ_GROUP', '陈总', 1),

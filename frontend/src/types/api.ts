@@ -293,6 +293,8 @@ export interface OaApprovalOrder {
   currentNode?: string
   processKey?: string
   processInstanceId?: string
+  formTemplateId?: number
+  formDataJson?: string
   attachmentsJson?: string
   ccUserIds?: string
   aiRiskLevel?: string

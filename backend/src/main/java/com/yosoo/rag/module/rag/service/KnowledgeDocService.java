@@ -17,6 +17,7 @@ import com.yosoo.rag.module.rag.mapper.KbChunkMapper;
 import com.yosoo.rag.module.rag.mapper.KnowledgeDocMapper;
 import com.yosoo.rag.module.rag.pipeline.AclFilterBuilder;
 import com.yosoo.rag.module.rag.pipeline.DocumentOcrService;
+import com.yosoo.rag.module.rag.pipeline.HybridRetriever;
 import com.yosoo.rag.module.rag.pipeline.TextChunker;
 import com.yosoo.rag.module.system.service.AuditLogService;
 import com.yosoo.rag.module.system.service.SysConfigService;
@@ -57,6 +58,7 @@ public class KnowledgeDocService {
     private final KbChunkMapper chunkMapper;
     private final AclFilterBuilder aclFilterBuilder;
     private final DocumentOcrService documentOcrService;
+    private final HybridRetriever hybridRetriever;
     private final TextChunker textChunker;
     private final SysConfigService sysConfigService;
     private final AuditLogService auditLogService;
@@ -184,6 +186,7 @@ public class KnowledgeDocService {
 
         List<KbChunk> savedChunks = persistChunks(entity, slices, now);
         indexChunksToVectorStore(entity, savedChunks);
+        hybridRetriever.evictCorpusCache();
 
         auditLogService.record(uploader, "RAG", "UPLOAD_DOC", String.valueOf(entity.getId()),
                 String.format("上传文档《%s》(%s, %d chunks, visibility=%s)",
@@ -246,6 +249,7 @@ public class KnowledgeDocService {
 
         List<KbChunk> savedChunks = persistChunks(entity, slices, now);
         indexChunksToVectorStore(entity, savedChunks);
+        hybridRetriever.evictCorpusCache();
 
         auditLogService.record(uploader, "RAG", "CREATE_TEXT_DOC", String.valueOf(entity.getId()),
                 String.format("在线创建 Markdown 文档《%s》(%d chunks, visibility=%s)",
@@ -273,6 +277,7 @@ public class KnowledgeDocService {
         if (!deletedIds.isEmpty()) {
             chunkMapper.delete(new LambdaQueryWrapper<KbChunk>().in(KbChunk::getDocId, deletedIds));
             knowledgeDocMapper.delete(new LambdaQueryWrapper<KnowledgeDoc>().in(KnowledgeDoc::getId, deletedIds));
+            hybridRetriever.evictCorpusCache();
             auditLogService.record(user, "RAG", "BATCH_DELETE_DOCS",
                     deletedIds.stream().map(String::valueOf).collect(Collectors.joining(",")),
                     String.format("批量删除 %d 篇知识库文档及其切片", deletedIds.size()));
@@ -349,6 +354,7 @@ public class KnowledgeDocService {
                 .set(KbChunk::getCategoryId, doc.getCategoryId())
                 .set(KbChunk::getVisibility, doc.getVisibility())
                 .set(KbChunk::getUpdatedAt, now));
+        hybridRetriever.evictCorpusCache();
 
         auditLogService.record(user, "RAG", "UPDATE_DOC", String.valueOf(id),
                 String.format("更新文档《%s》(category=%s, visibility=%s)",
@@ -366,6 +372,7 @@ public class KnowledgeDocService {
         doc.setEffectiveStatus(normalized);
         doc.setUpdatedAt(LocalDateTime.now());
         knowledgeDocMapper.updateById(doc);
+        hybridRetriever.evictCorpusCache();
 
         auditLogService.record(user, "RAG", "TOGGLE_DOC_STATUS", String.valueOf(id),
                 String.format("变更文档《%s》生效状态为 %s", doc.getTitle(), normalized));
@@ -424,6 +431,7 @@ public class KnowledgeDocService {
         KnowledgeDoc doc = requireManageableDoc(docId, user);
         chunkMapper.delete(new LambdaQueryWrapper<KbChunk>().eq(KbChunk::getDocId, docId));
         knowledgeDocMapper.deleteById(docId);
+        hybridRetriever.evictCorpusCache();
         auditLogService.record(user, "RAG", "DELETE_DOC", String.valueOf(docId),
                 "删除文档《" + doc.getTitle() + "》及其切片");
     }
@@ -454,6 +462,7 @@ public class KnowledgeDocService {
         chunk.setCharCount(trimmed.length());
         chunk.setUpdatedAt(LocalDateTime.now());
         chunkMapper.updateById(chunk);
+        hybridRetriever.evictCorpusCache();
 
         auditLogService.record(user, "RAG", "UPDATE_CHUNK", String.valueOf(chunkId),
                 String.format("编辑文档#%d 的切片#%d (字数=%d)", chunk.getDocId(), chunk.getChunkIndex(), trimmed.length()));
@@ -490,6 +499,7 @@ public class KnowledgeDocService {
         knowledgeDocMapper.updateById(doc);
 
         indexChunksToVectorStore(doc, savedChunks);
+        hybridRetriever.evictCorpusCache();
         auditLogService.record(user, "RAG", "REINDEX_DOC", String.valueOf(docId),
                 String.format("重建文档《%s》切片 (size=%d, overlap=%d, chunks=%d)",
                         doc.getTitle(), effectiveSize, effectiveOverlap, savedChunks.size()));

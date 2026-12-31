@@ -30,6 +30,8 @@ public class OaApprovalOrder {
     private String currentNode;
     private String processKey;
     private String processInstanceId;
+    private Long formTemplateId;
+    private String formDataJson;
     private String attachmentsJson;
     private String ccUserIds;
     private String aiRiskLevel;

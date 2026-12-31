@@ -1,5 +1,6 @@
 package com.yosoo.rag.common.config;
 
+import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -11,12 +12,21 @@ import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicLong;
 
+@Slf4j
 @Configuration
 @EnableAsync(proxyTargetClass = true)
 public class AsyncConfig {
+
+    private final AtomicLong rejectedTasks = new AtomicLong(0);
+
+    public long getRejectedTasks() {
+        return rejectedTasks.get();
+    }
 
     @Bean
     public TaskDecorator mdcTaskDecorator() {
@@ -34,14 +44,23 @@ public class AsyncConfig {
 
     @Bean("aiExecutor")
     public ThreadPoolTaskExecutor aiExecutor(TaskDecorator mdcTaskDecorator) {
-        return buildExecutor("yosoo-ai-", 4, 16, 100, mdcTaskDecorator,
-                new ThreadPoolExecutor.CallerRunsPolicy());
+        return buildExecutor("yosoo-ai-", 8, 32, 200, mdcTaskDecorator,
+                monitoredAbortPolicy("aiExecutor"));
     }
 
     @Bean("docIndexExecutor")
     public ThreadPoolTaskExecutor docIndexExecutor(TaskDecorator mdcTaskDecorator) {
-        return buildExecutor("yosoo-doc-", 2, 8, 200, mdcTaskDecorator,
-                new ThreadPoolExecutor.CallerRunsPolicy());
+        return buildExecutor("yosoo-doc-", 4, 12, 300, mdcTaskDecorator,
+                monitoredAbortPolicy("docIndexExecutor"));
+    }
+
+    private RejectedExecutionHandler monitoredAbortPolicy(String poolName) {
+        return (r, executor) -> {
+            long total = rejectedTasks.incrementAndGet();
+            log.warn("异步线程池 [{}] 队列已满，触发快速失败保护（避免反压阻塞 Web 线程），active={}, queue={}, totalRejected={}",
+                    poolName, executor.getActiveCount(), executor.getQueue().size(), total);
+            throw new RejectedExecutionException("Async pool [" + poolName + "] saturated, please retry later.");
+        };
     }
 
     @Bean("auditLogExecutor")

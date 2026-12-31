@@ -14,6 +14,10 @@ public class SubmitApprovalRequest {
 
     private String processKey;
 
+    private Long formTemplateId;
+
+    private String formDataJson;
+
     @NotBlank(message = "审批标题不能为空")
     private String title;
 

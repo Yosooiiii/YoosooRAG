@@ -1,14 +1,14 @@
 package com.yosoo.rag.common.aspect;
 
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import com.yosoo.rag.common.annotation.RateLimit;
 import com.yosoo.rag.common.api.ErrorCode;
+import com.yosoo.rag.common.cache.DistributedStateStore;
 import com.yosoo.rag.common.exception.BusinessException;
 import com.yosoo.rag.common.security.LoginUser;
 import com.yosoo.rag.common.security.SecurityContextHelper;
 import com.yosoo.rag.common.util.IpUaUtil;
 import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
@@ -17,18 +17,14 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 @Aspect
 @Component
+@RequiredArgsConstructor
 public class RateLimitAspect {
 
-    private final Cache<String, AtomicInteger> counters = Caffeine.newBuilder()
-            .maximumSize(50_000)
-            .expireAfterWrite(1, TimeUnit.MINUTES)
-            .build();
+    private final DistributedStateStore stateStore;
 
     private final AtomicLong totalBlocked = new AtomicLong(0);
 
@@ -44,8 +40,8 @@ public class RateLimitAspect {
         String subject = resolveSubject(rateLimit.scope());
         String cacheKey = methodKey + ":" + subject;
 
-        AtomicInteger counter = counters.get(cacheKey, k -> new AtomicInteger(0));
-        if (counter != null && counter.incrementAndGet() > rateLimit.permitsPerMinute()) {
+        long current = stateStore.incrementCounter(cacheKey, 60);
+        if (current > rateLimit.permitsPerMinute()) {
             totalBlocked.incrementAndGet();
             throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS);
         }
