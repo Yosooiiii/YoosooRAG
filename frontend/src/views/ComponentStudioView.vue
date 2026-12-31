@@ -40,6 +40,7 @@
           <t-option :value="0.9" label="90%" />
           <t-option :value="1" label="100%" />
         </t-select>
+        <t-button size="small" variant="outline" :loading="exportingPdf" @click="exportCompPdf">导出PDF</t-button>
         <t-button size="small" variant="outline" @click="router.push('/contract-studio')">
           合同画板 →
         </t-button>
@@ -440,6 +441,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { AddIcon, SaveIcon } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
+import { exportPaperToPdf } from '@/utils/pdfExporter'
 
 interface ContractComponentRecord {
   id: number
@@ -475,6 +477,7 @@ const selectedIdx = ref<number>(-1)
 const undoStack = ref<string[]>([])
 const redoStack = ref<string[]>([])
 const saving = ref(false)
+const exportingPdf = ref(false)
 const isDirty = ref(false)
 const manageVisible = ref(false)
 const libSearch = ref('')
@@ -730,6 +733,23 @@ function createBlankComponent() {
   isDirty.value = false
 }
 
+async function exportCompPdf() {
+  if (blocks.value.length === 0) {
+    MessagePlugin.warning('当前画布为空，请先添加原子组件再导出 PDF')
+    return
+  }
+  if (!canvasCardRef.value) return
+  exportingPdf.value = true
+  try {
+    await exportPaperToPdf(canvasCardRef.value, { filename: compMeta.name || 'component', orientation: 'portrait' })
+    MessagePlugin.success(`已导出 PDF：${compMeta.name || 'component'}.pdf`)
+  } catch (err: any) {
+    MessagePlugin.error(`PDF 导出失败：${err?.message || '请稍后重试'}`)
+  } finally {
+    exportingPdf.value = false
+  }
+}
+
 function exportCompJson() {
   const payload = JSON.stringify({ meta: compMeta, blocks: blocks.value }, null, 2)
   const blob = new Blob([payload], { type: 'application/json;charset=utf-8' })
@@ -904,7 +924,8 @@ onBeforeUnmount(() => {
 .comp-atom-info span { font-size: 10.5px; color: #475569; }
 .comp-canvas-wrap { display: block; overflow: auto; padding: 16px; min-width: 0; min-height: 0; }
 .comp-canvas-stage { margin: 0 auto; position: relative; }
-.comp-canvas-card { width: 794px; min-width: 794px; min-height: 520px; box-sizing: border-box; background: #fff; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.12); padding: 28px 36px; border-radius: 8px; font-family: 'Songti SC', 'SimSun', serif; color: #000000; }
+.comp-canvas-card { width: 794px; min-width: 794px; min-height: 520px; box-sizing: border-box; background: #fff; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.12); padding: 28px 36px; border-radius: 8px; font-family: 'Songti SC', 'SimSun', serif; color: #000000; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+.comp-canvas-card h1, .comp-canvas-card h2, .comp-canvas-card h3, .comp-canvas-card h4, .comp-canvas-card p, .comp-canvas-card td, .comp-canvas-card th, .comp-canvas-card strong { color: #000000; }
 .comp-canvas-banner { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px dashed #cbd5e1; font-family: system-ui, sans-serif; font-size: 13px; color: #000000; }
 .comp-empty-drop { border: 2px dashed #cbd5e1; border-radius: 10px; padding: 60px 20px; text-align: center; color: #475569; font-family: system-ui, sans-serif; font-size: 13px; }
 .comp-blk-wrap { padding: 8px 10px; margin-bottom: 10px; border: 1px solid transparent; border-radius: 6px; transition: all 0.15s; color: #000000; }

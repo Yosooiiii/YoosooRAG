@@ -49,12 +49,12 @@
         </t-select>
         <t-button size="small" theme="warning" variant="outline" :loading="reviewing" @click="runAiRiskReview">🛡️ 体检</t-button>
         <t-dropdown :options="exportOptions" @click="onExportClick">
-          <t-button size="small" variant="outline">
+          <t-button size="small" variant="outline" :loading="exportingPdf">
             <template #icon><PrintIcon /></template>
-            导出
+            导出PDF
           </t-button>
         </t-dropdown>
-        <t-button size="small" theme="success" variant="outline" @click="sendToOaApproval">审批</t-button>
+        <t-button size="small" variant="outline" @click="sendToOaApproval">审批</t-button>
         <t-button size="small" theme="primary" :loading="saving" @click="saveTemplate">
           <template #icon><SaveIcon /></template>
           保存{{ isDirty ? '*' : '' }}
@@ -1492,6 +1492,7 @@ import {
   renderTemplateText,
   resolveVariableMap
 } from '@/utils/contractEngine'
+import { exportPaperToPdf } from '@/utils/pdfExporter'
 
 interface ContractTemplate {
   id: number
@@ -1721,11 +1722,12 @@ const legalSnippets = [
 ]
 
 const exportOptions = [
-  { content: '打印 / 导出 PDF（含自动页码）', value: 'pdf' },
-  { content: '导出 Word 文档 (.doc)', value: 'word' },
-  { content: '导出 Markdown (.md)', value: 'md' },
-  { content: '导出模板 JSON 备份', value: 'json_export' },
-  { content: '导入模板 JSON 备份', value: 'json_import' }
+  { content: '📄 直接下载 PDF 文件 (.pdf)', value: 'pdf_download' },
+  { content: '🖨️ 浏览器打印预览（含页码）', value: 'pdf_print' },
+  { content: '📝 导出 Word 文档 (.doc)', value: 'word' },
+  { content: '⬇ 导出 Markdown (.md)', value: 'md' },
+  { content: '📦 导出模板 JSON 备份', value: 'json_export' },
+  { content: '📂 导入模板 JSON 备份', value: 'json_import' }
 ]
 
 const toolsDropdownOptions = computed(() => [
@@ -1783,6 +1785,7 @@ const aiParameterize = ref(true)
 const aiParsing = ref(false)
 const aiParseResult = ref<any>(null)
 const aiDocInputRef = ref<HTMLInputElement | null>(null)
+const exportingPdf = ref(false)
 const saving = ref(false)
 const isDirty = ref(false)
 const blocks = ref<ContractBlock[]>([])
@@ -2842,12 +2845,35 @@ function downloadBlob(content: string, filename: string, mime: string) {
   URL.revokeObjectURL(url)
 }
 
-function onExportClick(item: any) {
+async function onExportClick(item: any) {
   const val = item?.value
-  if (tplMeta.id && ['pdf', 'word', 'md'].includes(val)) {
+  if (tplMeta.id && ['pdf_download', 'pdf_print', 'word', 'md'].includes(val)) {
     request.post(`/doc-studio/contract-templates/${tplMeta.id}/use`).catch(() => {})
   }
-  if (val === 'pdf') {
+  if (val === 'pdf_download') {
+    if (blocks.value.length === 0) {
+      MessagePlugin.warning('当前画布为空，请先添加合同内容再导出 PDF')
+      return
+    }
+    const paperEl = paperRef.value || (document.querySelector('.cs-paper') as HTMLElement | null)
+    if (!paperEl) return
+    exportingPdf.value = true
+    const prevMode = viewMode.value
+    try {
+      viewMode.value = 'preview'
+      await nextTick()
+      await exportPaperToPdf(paperEl, {
+        filename: tplMeta.name || 'contract',
+        orientation: pageSettings.orientation
+      })
+      MessagePlugin.success(`已导出 PDF：${tplMeta.name || 'contract'}.pdf`)
+    } catch (err: any) {
+      MessagePlugin.error(`PDF 导出失败：${err?.message || '请稍后重试'}`)
+    } finally {
+      viewMode.value = prevMode
+      exportingPdf.value = false
+    }
+  } else if (val === 'pdf_print') {
     const win = window.open('', '_blank', 'width=900,height=980')
     if (!win) { MessagePlugin.warning('请允许弹窗以打印/导出 PDF'); return }
     win.document.write(buildFullPrintHtml())
@@ -3068,7 +3094,8 @@ onBeforeUnmount(() => {
 .cs-outline-type { font-size: 10px; color: #94a3b8; }
 .cs-canvas-area { display: block; overflow: auto; padding: 16px; min-width: 0; min-height: 0; }
 .cs-paper-stage { margin: 0 auto; position: relative; }
-.cs-paper { position: relative; width: 794px; min-width: 794px; min-height: 1120px; box-sizing: border-box; background: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14); color: #000000; overflow: hidden; }
+.cs-paper { position: relative; width: 794px; min-width: 794px; min-height: 1120px; box-sizing: border-box; background: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14); color: #000000; overflow: hidden; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+.cs-paper h1, .cs-paper h2, .cs-paper h3, .cs-paper h4, .cs-paper p, .cs-paper td, .cs-paper th, .cs-paper strong { color: #000000; }
 .cs-paper.is-landscape { width: 1080px; min-width: 1080px; min-height: 760px; }
 .cs-page-guide { position: absolute; left: 0; right: 0; border-top: 1.5px dashed #cbd5e1; text-align: center; pointer-events: none; z-index: 2; }
 .cs-page-guide span { background: #fff; padding: 0 8px; font-size: 10px; color: #94a3b8; position: relative; top: -8px; font-family: system-ui, sans-serif; }
@@ -3104,6 +3131,7 @@ onBeforeUnmount(() => {
 .cb-qr-card { display: flex; align-items: center; gap: 12px; border: 1px dashed #94a3b8; border-radius: 6px; padding: 10px; font-family: system-ui, sans-serif; font-size: 12px; }
 .cb-qr-svg { width: 58px; height: 58px; flex-shrink: 0; }
 .cb-qr-tip { color: #64748b; font-size: 11px; margin-top: 2px; }
+.cb-atomic-heading { color: #000000; }
 .cb-atomic-heading.lvl-h1 { font-size: 22px; font-weight: 700; }
 .cb-atomic-heading.lvl-h2 { font-size: 17px; font-weight: 700; }
 .cb-atomic-heading.lvl-h3 { font-size: 15px; font-weight: 600; }
@@ -3135,8 +3163,8 @@ onBeforeUnmount(() => {
 .cb-clause h3, .cb-table-block h3 { margin: 0 0 6px; font-size: 15px; }
 .cb-clause p { margin: 0; text-indent: 2em; white-space: pre-wrap; }
 .cb-total-line { margin-bottom: 8px; font-size: 13px; }
-.cb-rmb-upper { color: #b45309; font-weight: 600; margin-left: 6px; }
-.cb-sum-check { color: #15803d; font-size: 12px; margin-left: 8px; }
+.cb-rmb-upper { color: #000000; font-weight: 600; margin-left: 6px; }
+.cb-sum-check { color: #000000; font-size: 12px; margin-left: 8px; }
 .cb-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .cb-table th, .cb-table td { border: 1px solid #94a3b8; padding: 6px 8px; text-align: left; }
 .cb-table th { background: #f8fafc; }

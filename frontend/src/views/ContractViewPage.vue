@@ -12,9 +12,12 @@
         <t-button size="small" variant="outline" @click="router.push(`/contract-studio/${route.params.id}`)">
           进入设计器修改
         </t-button>
-        <t-button size="small" theme="primary" @click="printNow">
+        <t-button size="small" variant="outline" @click="printNow">
           <template #icon><PrintIcon /></template>
-          打印 / 导出 PDF
+          打印预览
+        </t-button>
+        <t-button size="small" theme="primary" :loading="exportingPdf" @click="downloadPdfNow">
+          直接下载 PDF
         </t-button>
       </div>
     </header>
@@ -23,6 +26,7 @@
       <t-loading v-if="loading" text="正在按模板与业务参数实时渲染合同..." />
       <div
         v-else
+        ref="cvPaperRef"
         class="cv-paper"
         :style="{
           padding: `${pageSettings.padding || 44}px`,
@@ -227,10 +231,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { PrintIcon } from 'tdesign-icons-vue-next'
 import request, { type ApiResult } from '@/api/request'
 import { parseCustomCssString, resolveVariableMap, type ContractVariable } from '@/utils/contractEngine'
+import { exportPaperToPdf } from '@/utils/pdfExporter'
 
 const route = useRoute()
 const router = useRouter()
 const loading = ref(true)
+const exportingPdf = ref(false)
+const cvPaperRef = ref<HTMLElement | null>(null)
 const tpl = ref<any>(null)
 const blocks = ref<any[]>([])
 const pageSettings = ref<any>({})
@@ -284,6 +291,19 @@ function printNow() {
   window.print()
 }
 
+async function downloadPdfNow() {
+  if (!cvPaperRef.value) return
+  exportingPdf.value = true
+  try {
+    await exportPaperToPdf(cvPaperRef.value, {
+      filename: tpl.value?.name || `contract-${route.params.id}`,
+      orientation: pageSettings.value?.orientation === 'landscape' ? 'landscape' : 'portrait'
+    })
+  } finally {
+    exportingPdf.value = false
+  }
+}
+
 onMounted(async () => {
   loading.value = true
   try {
@@ -326,7 +346,8 @@ onMounted(async () => {
 .cv-bar-left, .cv-bar-right { display: flex; align-items: center; gap: 10px; }
 .cv-title { font-size: 15px; color: #000000; }
 .cv-stage { flex: 1; padding: 24px; display: flex; justify-content: center; }
-.cv-paper { width: 794px; min-height: 1120px; background: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14); color: #000000; }
+.cv-paper { width: 794px; min-height: 1120px; background: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14); color: #000000; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+.cv-paper h1, .cv-paper h2, .cv-paper h3, .cv-paper h4, .cv-paper p, .cv-paper td, .cv-paper th, .cv-paper strong { color: #000000; }
 .cv-trade-meta { display: flex; justify-content: space-between; gap: 20px; margin-bottom: 14px; font-size: 13px; color: #000000; }
 .cv-tm-right { min-width: 260px; display: flex; flex-direction: column; gap: 4px; }
 .cv-table { width: 100%; border-collapse: collapse; font-size: 12.5px; color: #000000; }
