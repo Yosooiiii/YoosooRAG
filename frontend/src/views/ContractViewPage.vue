@@ -280,29 +280,29 @@ onMounted(async () => {
 .cv-shell { min-height: 100vh; background: #e2e8f0; display: flex; flex-direction: column; }
 .cv-bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 20px; background: #fff; border-bottom: 1px solid #cbd5e1; }
 .cv-bar-left, .cv-bar-right { display: flex; align-items: center; gap: 10px; }
-.cv-title { font-size: 15px; color: #0f172a; }
+.cv-title { font-size: 15px; color: #000000; }
 .cv-stage { flex: 1; padding: 24px; display: flex; justify-content: center; }
-.cv-paper { width: 794px; min-height: 1120px; background: #fff; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14); color: #0f172a; }
-.cv-trade-meta { display: flex; justify-content: space-between; gap: 20px; margin-bottom: 14px; font-size: 13px; }
+.cv-paper { width: 794px; min-height: 1120px; background: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14); color: #000000; }
+.cv-trade-meta { display: flex; justify-content: space-between; gap: 20px; margin-bottom: 14px; font-size: 13px; color: #000000; }
 .cv-tm-right { min-width: 260px; display: flex; flex-direction: column; gap: 4px; }
-.cv-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.cv-table th, .cv-table td { border: 1px solid #0f172a; padding: 6px 8px; text-align: center; }
-.cv-trade-sig-table td { text-align: left; vertical-align: top; line-height: 2; padding: 10px 12px; }
-.cv-underline-row { display: flex; align-items: baseline; gap: 8px; margin: 7px 0; line-height: 1.9; }
-.cv-ul-label { white-space: nowrap; }
-.cv-ul-val { flex: 1; border-bottom: 1px solid #0f172a; padding: 0 6px; min-height: 22px; }
-.cv-sub-item { padding-left: 1.5em; margin: 4px 0; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; }
-.cv-valid-bar { display: flex; justify-content: flex-end; align-items: baseline; gap: 8px; margin-top: 10px; font-size: 13px; }
-.cv-valid-line { display: inline-block; min-width: 140px; text-align: center; border-bottom: 1px solid #0f172a; }
+.cv-table { width: 100%; border-collapse: collapse; font-size: 12.5px; color: #000000; }
+.cv-table th, .cv-table td { border: 1px solid #000000; padding: 6px 8px; text-align: center; color: #000000; }
+.cv-trade-sig-table td { text-align: left; vertical-align: top; line-height: 2; padding: 10px 12px; color: #000000; }
+.cv-underline-row { display: flex; align-items: baseline; gap: 8px; margin: 7px 0; line-height: 1.9; color: #000000; }
+.cv-ul-label { white-space: nowrap; color: #000000; }
+.cv-ul-val { flex: 1; border-bottom: 1px solid #000000; padding: 0 6px; min-height: 22px; color: #000000; }
+.cv-sub-item { padding-left: 1.5em; margin: 4px 0; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; color: #000000; }
+.cv-valid-bar { display: flex; justify-content: flex-end; align-items: baseline; gap: 8px; margin-top: 10px; font-size: 13px; color: #000000; }
+.cv-valid-line { display: inline-block; min-width: 140px; text-align: center; border-bottom: 1px solid #000000; color: #000000; }
 .cv-parties { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.cv-party-box { border: 1px solid #cbd5e1; padding: 10px; }
-.cv-row-container { display: grid; margin: 10px 0; }
-.cv-row-container.has-outer-border { border: 1px solid #0f172a; }
+.cv-party-box { border: 1px solid #000000; padding: 10px; }
+.cv-row-container { display: grid; margin: 10px 0; color: #000000; }
+.cv-row-container.has-outer-border { border: 1px solid #000000; }
 .cv-row-col { padding: 8px 10px; line-height: 1.9; }
-.cv-row-container.has-inner-divider .cv-row-col + .cv-row-col { border-left: 1px solid #0f172a; }
+.cv-row-container.has-inner-divider .cv-row-col + .cv-row-col { border-left: 1px solid #000000; }
 .cv-na-kv { display: flex; align-items: baseline; gap: 4px; }
-.cv-na-ul { flex: 1; border-bottom: 1px solid #0f172a; padding: 0 6px; }
-.cv-inline-slot { display: inline-block; border-bottom: 1px solid #0f172a; text-align: center; padding: 0 6px; margin: 0 3px; }
+.cv-na-ul { flex: 1; border-bottom: 1px solid #000000; padding: 0 6px; }
+.cv-inline-slot { display: inline-block; border-bottom: 1px solid #000000; text-align: center; padding: 0 6px; margin: 0 3px; }
 .cv-blk.is-keep { break-inside: avoid; page-break-inside: avoid; }
 .cv-blk.is-break-before { break-before: page; page-break-before: always; }
 @media print {
