@@ -31,7 +31,7 @@
         :style="{
           padding: `${pageSettings.padding || 44}px`,
           fontSize: `${pageSettings.fontSize || 13.5}px`,
-          fontFamily: pageSettings.fontFamily || `'Songti SC','SimSun',serif`,
+          fontFamily: (!pageSettings.fontFamily || pageSettings.fontFamily.includes('SimSun')) ? `'Microsoft YaHei','PingFang SC','Hiragino Sans GB',sans-serif` : pageSettings.fontFamily,
           lineHeight: pageSettings.lineHeight || 1.75
         }"
       >
@@ -346,8 +346,8 @@ onMounted(async () => {
 .cv-bar-left, .cv-bar-right { display: flex; align-items: center; gap: 10px; }
 .cv-title { font-size: 15px; color: #000000; }
 .cv-stage { flex: 1; padding: 24px; display: flex; justify-content: center; }
-.cv-paper { width: 794px; min-height: 1120px; background: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14); color: #000000; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
-.cv-paper h1, .cv-paper h2, .cv-paper h3, .cv-paper h4, .cv-paper p, .cv-paper td, .cv-paper th, .cv-paper strong { color: #000000; }
+.cv-paper { width: 794px; min-height: 1120px; background: #ffffff; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14); color: #000000; -webkit-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+.cv-paper h1, .cv-paper h2, .cv-paper h3, .cv-paper h4, .cv-paper p, .cv-paper td, .cv-paper th, .cv-paper strong { color: #000000 !important; }
 .cv-trade-meta { display: flex; justify-content: space-between; gap: 20px; margin-bottom: 14px; font-size: 13px; color: #000000; }
 .cv-tm-right { min-width: 260px; display: flex; flex-direction: column; gap: 4px; }
 .cv-table { width: 100%; border-collapse: collapse; font-size: 12.5px; color: #000000; }

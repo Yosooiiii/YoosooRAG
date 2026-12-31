@@ -1520,11 +1520,11 @@ const tradePalette: { type: BlockType; label: string; desc: string; icon: string
 ]
 
 const fontOptions = ref([
-  { value: "'Songti SC','SimSun',serif", label: '标准宋体（合同推荐）' },
+  { value: "'Microsoft YaHei','PingFang SC','Hiragino Sans GB',sans-serif", label: '微软雅黑 / 苹方（高清纯黑推荐）' },
   { value: "'FangSong','STFangsong','FangSong_GB2312',serif", label: '仿宋体（政企法务正式）' },
   { value: "'KaiTi','STKaiti',serif", label: '楷体（公文批注/落款）' },
   { value: "'SimHei','STHeiti',sans-serif", label: '黑体（醒目标题）' },
-  { value: "'PingFang SC','Microsoft YaHei',sans-serif", label: '微软雅黑 / 苹方（现代协议）' },
+  { value: "'Songti SC','SimSun',serif", label: '传统宋体（SimSun）' },
   { value: "'Times New Roman',Georgia,serif", label: 'Times New Roman（涉外英文合同）' },
   { value: "'Courier New',monospace", label: '等宽字体（编号/技术SLA）' }
 ])
@@ -1844,7 +1844,7 @@ const tplMeta = reactive({
 const pageSettings = reactive({
   orientation: 'portrait' as 'portrait' | 'landscape',
   padding: 48,
-  fontFamily: "'Songti SC','SimSun',serif",
+  fontFamily: "'Microsoft YaHei','PingFang SC','Hiragino Sans GB',sans-serif",
   customFontName: '',
   fontSize: 14,
   lineHeight: 1.8,
@@ -2578,7 +2578,10 @@ function applyTemplate(tpl: ContractTemplate) {
     const ps = tpl.pageSettingsJson ? JSON.parse(tpl.pageSettingsJson) : {}
     pageSettings.orientation = ps.orientation || 'portrait'
     pageSettings.padding = ps.padding || 48
-    pageSettings.fontFamily = ps.fontFamily || "'Songti SC','SimSun',serif"
+    pageSettings.fontFamily =
+      !ps.fontFamily || ps.fontFamily.includes('SimSun')
+        ? "'Microsoft YaHei','PingFang SC','Hiragino Sans GB',sans-serif"
+        : ps.fontFamily
     pageSettings.customFontName = ps.customFontName || ''
     pageSettings.fontSize = ps.fontSize || 14
     pageSettings.lineHeight = ps.lineHeight || 1.8
@@ -3094,8 +3097,8 @@ onBeforeUnmount(() => {
 .cs-outline-type { font-size: 10px; color: #94a3b8; }
 .cs-canvas-area { display: block; overflow: auto; padding: 16px; min-width: 0; min-height: 0; }
 .cs-paper-stage { margin: 0 auto; position: relative; }
-.cs-paper { position: relative; width: 794px; min-width: 794px; min-height: 1120px; box-sizing: border-box; background: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14); color: #000000; overflow: hidden; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
-.cs-paper h1, .cs-paper h2, .cs-paper h3, .cs-paper h4, .cs-paper p, .cs-paper td, .cs-paper th, .cs-paper strong { color: #000000; }
+.cs-paper { position: relative; width: 794px; min-width: 794px; min-height: 1120px; box-sizing: border-box; background: #ffffff; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14); color: #000000; overflow: hidden; -webkit-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+.cs-paper h1, .cs-paper h2, .cs-paper h3, .cs-paper h4, .cs-paper p, .cs-paper td, .cs-paper th, .cs-paper strong { color: #000000 !important; }
 .cs-paper.is-landscape { width: 1080px; min-width: 1080px; min-height: 760px; }
 .cs-page-guide { position: absolute; left: 0; right: 0; border-top: 1.5px dashed #cbd5e1; text-align: center; pointer-events: none; z-index: 2; }
 .cs-page-guide span { background: #fff; padding: 0 8px; font-size: 10px; color: #94a3b8; position: relative; top: -8px; font-family: system-ui, sans-serif; }
@@ -3165,9 +3168,10 @@ onBeforeUnmount(() => {
 .cb-total-line { margin-bottom: 8px; font-size: 13px; }
 .cb-rmb-upper { color: #000000; font-weight: 600; margin-left: 6px; }
 .cb-sum-check { color: #000000; font-size: 12px; margin-left: 8px; }
-.cb-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.cb-table th, .cb-table td { border: 1px solid #94a3b8; padding: 6px 8px; text-align: left; }
-.cb-table th { background: #f8fafc; }
+.cb-table { width: 100%; border-collapse: collapse; font-size: 13px; color: #000000; }
+.cb-table th, .cb-table td { border: 1px solid #000000; padding: 6px 8px; text-align: left; color: #000000; }
+.cb-table th { background: #ffffff; font-weight: 700; }
+.cb-trade-tbl th, .cb-trade-tbl td { border: 1px solid #000000; text-align: center; color: #000000; }
 .cb-callout { border-left: 4px solid #d97706; background: #fffbeb; padding: 10px 14px; border-radius: 4px; font-family: system-ui, sans-serif; font-size: 13px; }
 .cb-callout p { margin: 4px 0 0; color: #78350f; }
 .cb-divider { border: none; border-top: 1px solid #cbd5e1; margin: 12px 0; }

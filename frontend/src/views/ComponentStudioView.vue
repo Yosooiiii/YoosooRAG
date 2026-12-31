@@ -936,8 +936,8 @@ onBeforeUnmount(() => {
 .comp-atom-info span { font-size: 10.5px; color: #475569; }
 .comp-canvas-wrap { display: block; overflow: auto; padding: 16px; min-width: 0; min-height: 0; }
 .comp-canvas-stage { margin: 0 auto; position: relative; }
-.comp-canvas-card { width: 794px; min-width: 794px; min-height: 520px; box-sizing: border-box; background: #fff; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.12); padding: 28px 36px; border-radius: 8px; font-family: 'Songti SC', 'SimSun', serif; color: #000000; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
-.comp-canvas-card h1, .comp-canvas-card h2, .comp-canvas-card h3, .comp-canvas-card h4, .comp-canvas-card p, .comp-canvas-card td, .comp-canvas-card th, .comp-canvas-card strong { color: #000000; }
+.comp-canvas-card { width: 794px; min-width: 794px; min-height: 520px; box-sizing: border-box; background: #ffffff; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.12); padding: 28px 36px; border-radius: 8px; font-family: 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', sans-serif; color: #000000; -webkit-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+.comp-canvas-card h1, .comp-canvas-card h2, .comp-canvas-card h3, .comp-canvas-card h4, .comp-canvas-card p, .comp-canvas-card td, .comp-canvas-card th, .comp-canvas-card strong { color: #000000 !important; }
 .comp-canvas-banner { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px dashed #cbd5e1; font-family: system-ui, sans-serif; font-size: 13px; color: #000000; }
 .comp-empty-drop { border: 2px dashed #cbd5e1; border-radius: 10px; padding: 60px 20px; text-align: center; color: #475569; font-family: system-ui, sans-serif; font-size: 13px; }
 .comp-blk-wrap { padding: 8px 10px; margin-bottom: 10px; border: 1px solid transparent; border-radius: 6px; transition: all 0.15s; color: #000000; }
