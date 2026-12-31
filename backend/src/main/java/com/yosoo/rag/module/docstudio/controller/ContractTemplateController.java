@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -22,6 +23,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/doc-studio/contract-templates")
 @RequiredArgsConstructor
+@ConditionalOnProperty(prefix = "yosoo.modules", name = "docstudio", havingValue = "true", matchIfMissing = true)
 public class ContractTemplateController {
 
     private final ContractTemplateService contractTemplateService;

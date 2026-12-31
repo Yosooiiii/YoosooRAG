@@ -102,6 +102,14 @@ logging:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId:-}] %logger{36} - %msg%n"
 
 yosoo:
+  modules:
+    rag: ${YOSOO_MODULE_RAG:true}
+    oa: ${YOSOO_MODULE_OA:true}
+    docstudio: ${YOSOO_MODULE_DOCSTUDIO:true}
+    bi: ${YOSOO_MODULE_BI:true}
+    agent: ${YOSOO_MODULE_AGENT:true}
+    monitor: ${YOSOO_MODULE_MONITOR:true}
+    embed-frame-ancestors: ${YOSOO_EMBED_FRAME_ANCESTORS:'self' *}
   jwt:
     secret: ${JWT_SECRET:YoosooRagEnterpriseJwtSecretKeyForSpringBoot3AndJdk21Demo2026}
     expiration-ms: 86400000

@@ -6,6 +6,7 @@ import com.yosoo.rag.module.bi.service.BiAnalyticsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
@@ -14,6 +15,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/bi")
 @RequiredArgsConstructor
+@ConditionalOnProperty(prefix = "yosoo.modules", name = "bi", havingValue = "true", matchIfMissing = true)
 public class BiAnalyticsController {
 
     private final BiAnalyticsService biAnalyticsService;

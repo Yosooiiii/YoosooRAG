@@ -15,6 +15,7 @@ const router = createRouter({
       children: [
         { path: 'dashboard', name: 'Dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: '工作台' } },
         { path: 'bi-dashboard', name: 'BiDashboard', component: () => import('@/views/BiDashboardView.vue'), meta: { title: '智能 BI 看板' } },
+        { path: 'embed-center', name: 'EmbedCenter', component: () => import('@/views/EmbedCenterView.vue'), meta: { title: '开放嵌入与模块化中心' } },
         { path: 'knowledge', name: 'Knowledge', component: () => import('@/views/KnowledgeView.vue'), meta: { title: '知识库中心' } },
         { path: 'chat', name: 'RagChat', component: () => import('@/views/RagChatView.vue'), meta: { title: 'AI 制度问答' } },
         { path: 'doc-studio', name: 'DocStudio', component: () => import('@/views/DocStudioView.vue'), meta: { title: 'AI 公文与合规', perm: 'doc:studio:use' } },
@@ -65,6 +66,13 @@ function finishRouteBar() {
 
 router.beforeEach((to) => {
   showRouteBar()
+  // 支持第三方宿主系统通过 ?token=xxx 免登透传 JWT（自动写入本地存储并清理 URL 参数）
+  if (typeof to.query.token === 'string' && to.query.token.trim()) {
+    localStorage.setItem('yosoo_token', to.query.token.trim())
+    const cleanQuery = { ...to.query }
+    delete cleanQuery.token
+    return { path: to.path, query: cleanQuery, replace: true }
+  }
   const token = localStorage.getItem('yosoo_token')
   if (to.path !== '/login' && !token) {
     return '/login'

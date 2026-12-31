@@ -40,7 +40,6 @@ public class TraceIdFilter extends OncePerRequestFilter {
         MDC.put(MDC_KEY, traceId);
         response.setHeader(TRACE_HEADER, traceId);
         response.setHeader("X-Content-Type-Options", "nosniff");
-        response.setHeader("X-Frame-Options", "SAMEORIGIN");
         response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
 
         long startNanos = System.nanoTime();

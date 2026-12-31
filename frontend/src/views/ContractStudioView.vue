@@ -1563,6 +1563,7 @@ import {
   resolveVariableMap
 } from '@/utils/contractEngine'
 import { exportPaperToPdf } from '@/utils/pdfExporter'
+import { emitEmbedEvent } from '@/utils/embedBridge'
 
 interface ContractTemplate {
   id: number
@@ -2940,6 +2941,14 @@ async function saveTemplate() {
     isDirty.value = false
     localStorage.removeItem(DRAFT_KEY)
     hasLocalDraft.value = false
+    if (res.data.data) {
+      emitEmbedEvent('CONTRACT_SAVED', {
+        templateId: res.data.data.id,
+        templateCode: res.data.data.templateCode,
+        name: res.data.data.name,
+        viewUrl: `${window.location.origin}/contract-view/${res.data.data.id}?embed=1`
+      })
+    }
     await loadTemplates()
     if (res.data.data) { selectedId.value = res.data.data.id; applyTemplate(res.data.data) }
   } finally { saving.value = false }
