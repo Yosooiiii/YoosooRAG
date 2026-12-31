@@ -14,6 +14,7 @@ const router = createRouter({
       redirect: '/dashboard',
       children: [
         { path: 'dashboard', name: 'Dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: '工作台' } },
+        { path: 'bi-dashboard', name: 'BiDashboard', component: () => import('@/views/BiDashboardView.vue'), meta: { title: '智能 BI 看板' } },
         { path: 'knowledge', name: 'Knowledge', component: () => import('@/views/KnowledgeView.vue'), meta: { title: '知识库中心' } },
         { path: 'chat', name: 'RagChat', component: () => import('@/views/RagChatView.vue'), meta: { title: 'AI 制度问答' } },
         { path: 'doc-studio', name: 'DocStudio', component: () => import('@/views/DocStudioView.vue'), meta: { title: 'AI 公文与合规', perm: 'doc:studio:use' } },

@@ -25,6 +25,10 @@
             <template #icon><DashboardIcon /></template>
             工作台
           </t-menu-item>
+          <t-menu-item value="/bi-dashboard">
+            <template #icon><ChartLineIcon /></template>
+            智能 BI 看板
+          </t-menu-item>
           <t-menu-item value="/knowledge">
             <template #icon><BookOpenIcon /></template>
             知识库中心
@@ -452,6 +456,7 @@ const allCommands: CommandItem[] = [
   { id: 'act-oa', group: '快捷操作', label: '发起 OA 审批', desc: '报销、请假、采购或合同用印审批', keywords: 'faqi shenpi approval expense leave purchase contract', action: () => router.push('/approvals?new=1') },
   { id: 'act-upload', group: '快捷操作', label: '上传制度文档', desc: '上传 PDF/Word/Markdown 并切片入库', keywords: 'shangchuan zhidu upload knowledge kb', perm: 'rag:doc:add', action: () => router.push('/knowledge?upload=1') },
   { id: 'nav-dash', group: '页面跳转', label: '工作台', desc: '全局经营指标与高风险拦截总览', keywords: 'gongzuotai dashboard', action: () => router.push('/dashboard') },
+  { id: 'nav-bi', group: '页面跳转', label: '智能 BI 看板', desc: '帆软浅蓝风格经营驾驶舱与 AI 智能问数 (Text-to-SQL)', keywords: 'bi kanban shuju baobiao finebi echarts ai sql dashboard', action: () => router.push('/bi-dashboard') },
   { id: 'nav-kb', group: '页面跳转', label: '知识库中心', desc: '制度文档管理、在线建稿、Chunk Studio 与调试实验室', keywords: 'zhishiku knowledge rag chunk debug', action: () => router.push('/knowledge') },
   { id: 'nav-chat', group: '页面跳转', label: 'AI 制度问答', desc: 'ACL 权限隔离多轮对话与 Prompt 模板库', keywords: 'wenda chat rag prompt', action: () => router.push('/chat') },
   { id: 'nav-doc', group: '页面跳转', label: 'AI 公文与合规', desc: 'AI 起草通知制度、法务合规审查与一键入库', keywords: 'gongwen hegui doc studio review', perm: 'doc:studio:use', action: () => router.push('/doc-studio') },

@@ -30,6 +30,7 @@ export default defineConfig({
           tdesign: ['tdesign-vue-next'],
           'tdesign-icons': ['tdesign-icons-vue-next'],
           'vue-vendor': ['vue', 'vue-router', 'pinia', 'axios'],
+          'echarts-vendor': ['echarts'],
           'pdf-vendor': ['jspdf', 'html2canvas'],
           markdown: ['marked', 'dompurify']
         }
