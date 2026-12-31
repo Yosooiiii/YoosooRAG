@@ -80,6 +80,19 @@ public class ContractTemplateController {
         return Result.ok(contractTemplateService.listBindableDataSources());
     }
 
+    @Operation(summary = "多数据集去重并发执行：同一接口/SQL 供多个变量共享，仅请求 1 次")
+    @PostMapping("/datasets/execute")
+    @SuppressWarnings("unchecked")
+    public Result<Map<String, Object>> executeDataSets(@RequestBody Map<String, Object> body) {
+        List<Map<String, Object>> datasets = body.get("datasets") instanceof List<?> list
+                ? (List<Map<String, Object>>) list : List.of();
+        Map<String, String> params = body.get("params") instanceof Map<?, ?> map
+                ? (Map<String, String>) map : Map.of();
+        return Result.ok(contractTemplateService.executeDataSetsBatch(
+                datasets, params, SecurityContextHelper.getCurrentUser()
+        ));
+    }
+
     @Operation(summary = "执行安全只读 SELECT SQL 为合同变量与表格实时填充数据库数值")
     @PostMapping("/sql-bind")
     public Result<Map<String, Object>> sqlBind(@RequestBody Map<String, String> body) {

@@ -1098,13 +1098,79 @@
               <t-input v-model="v.formula" size="small" placeholder="如：quantity * unitPrice 或 RMB_UPPER(totalAmount)" style="font-family: monospace" @change="markDirty" />
               <div class="cs-formula-preview">实时结果：<strong>{{ resolvedVarMap[v.key] || '(待输入依赖变量)' }}</strong></div>
             </template>
+            <template v-else-if="v.sourceType === 'API' || v.sourceType === 'SQL'">
+              <div class="cs-row-2">
+                <t-select v-model="v.datasetId" size="small" clearable placeholder="绑定共享数据集" @change="markDirty">
+                  <t-option
+                    v-for="ds in pageSettings.datasets"
+                    :key="ds.id"
+                    :value="ds.id"
+                    :label="`[${ds.type}] ${ds.name}`"
+                  />
+                </t-select>
+                <t-input v-model="v.fieldPath" size="small" placeholder="字段路径(留空按key)" @change="markDirty" />
+              </div>
+              <t-input v-model="v.defaultValue" size="small" placeholder="当前拉取值 / 默认值" @change="markDirty" />
+            </template>
             <t-input v-else v-model="v.defaultValue" size="small" :readonly="v.sourceType === 'FIXED'" placeholder="当前值 / 默认值" @change="markDirty" />
           </div>
           <t-button size="small" variant="outline" block @click="addVariable">+ 添加自定义变量</t-button>
         </div>
 
-        <!-- Tab 3: SQL + HTTP 接口 + 自定义字体 + A4 排版 -->
+        <!-- Tab 3: 多数据集 + SQL + HTTP 接口 + 自定义字体 + A4 排版 -->
         <div v-else class="cs-inspector-body">
+          <div class="cs-sql-box">
+            <div class="cs-rows-head">
+              <span class="cs-mini-label" style="margin: 0">📦 共享数据集池（1 接口供 N 变量复用）</span>
+              <div style="display: flex; gap: 4px">
+                <t-button size="small" variant="text" theme="primary" @click="addDataSet('API')">+API</t-button>
+                <t-button size="small" variant="text" theme="primary" @click="addDataSet('SQL')">+SQL</t-button>
+              </div>
+            </div>
+            <div v-if="pageSettings.datasets.length === 0" style="font-size: 11px; color: #64748b; margin-bottom: 6px">
+              添加命名数据集后，可在「变量」页将多个变量绑定到同一接口/SQL，刷新或业务预览时每个接口<strong>仅请求 1 次</strong>。
+            </div>
+            <div v-for="(ds, dIdx) in pageSettings.datasets" :key="ds.id" class="cs-ds-card">
+              <div class="cs-rows-head" style="margin-bottom: 4px">
+                <t-tag size="small" variant="light" :theme="ds.type === 'API' ? 'warning' : 'primary'">{{ ds.type }}</t-tag>
+                <t-input v-model="ds.name" size="small" placeholder="数据集名称" style="flex: 1; margin: 0 4px" @change="markDirty" />
+                <span style="font-size: 10.5px; color: #64748b; white-space: nowrap">绑定 {{ countVarsByDataset(ds.id) }} 变量</span>
+                <t-button size="small" variant="text" theme="danger" @click="pageSettings.datasets.splice(dIdx, 1); markDirty()">×</t-button>
+              </div>
+              <template v-if="ds.type === 'API'">
+                <div class="cs-row-2" style="grid-template-columns: 70px 1fr; margin-bottom: 4px">
+                  <t-select v-model="ds.method" size="small" @change="markDirty">
+                    <t-option value="GET" label="GET" />
+                    <t-option value="POST" label="POST" />
+                  </t-select>
+                  <t-input v-model="ds.url" size="small" placeholder="https://api/order/{{orderId}}" @change="markDirty" />
+                </div>
+                <t-input v-model="ds.headersJson" size="small" placeholder='可选请求头 JSON' style="font-family: monospace; font-size: 11px" @change="markDirty" />
+              </template>
+              <template v-else>
+                <t-textarea v-model="ds.sql" :autosize="{ minRows: 2, maxRows: 4 }" placeholder="SELECT ... FROM oa_approval_order LIMIT 1" style="font-family: monospace; font-size: 11px" @change="markDirty" />
+              </template>
+              <div class="cs-rows-head" style="margin-top: 4px; margin-bottom: 0; font-size: 10.5px; font-weight: 400">
+                <span v-if="ds.lastError" style="color: #dc2626">失败: {{ ds.lastError }}</span>
+                <span v-else-if="ds.lastFieldCount !== undefined" style="color: #000000">✓ {{ ds.lastFieldCount }} 字段 · {{ ds.lastCostMs }}ms</span>
+                <span v-else style="color: #64748b">ID: {{ ds.id }}</span>
+                <t-button size="small" variant="text" theme="primary" :loading="runningDatasets" @click="executeDataSets([ds])">单测</t-button>
+              </div>
+            </div>
+            <t-button
+              v-if="pageSettings.datasets.length > 0"
+              theme="primary"
+              size="small"
+              block
+              :loading="runningDatasets"
+              style="margin-top: 6px"
+              @click="executeDataSets(pageSettings.datasets)"
+            >
+              ⚡ 并发刷新全部数据集（仅发 {{ pageSettings.datasets.length }} 次请求）
+            </t-button>
+            <div v-if="datasetBatchMsg" class="cs-sql-msg">{{ datasetBatchMsg }}</div>
+          </div>
+
           <div class="cs-sql-box">
             <div class="cs-mini-label">🗄️ 1. 数据库记录 / 只读 SQL 联动</div>
             <t-select v-model="selectedOrderId" size="small" clearable placeholder="选一条 OA 审批单自动填充" @change="applyOaOrderToVars">
@@ -1485,11 +1551,13 @@ import {
   type BlockStyle,
   type BlockType,
   type ContractBlock,
+  type ContractDataSet,
   type ContractVariable,
   escapeHtml,
   numberToRmbUpper,
   parseCustomCssString,
   renderTemplateText,
+  resolveFieldFromDataset,
   resolveVariableMap
 } from '@/utils/contractEngine'
 import { exportPaperToPdf } from '@/utils/pdfExporter'
@@ -1831,6 +1899,8 @@ const apiHeadersJson = ref('')
 const apiBodyJson = ref('')
 const runningApi = ref(false)
 const apiResultMsg = ref('')
+const runningDatasets = ref(false)
+const datasetBatchMsg = ref('')
 const lastDatasetRows = ref<Record<string, any>[]>([])
 
 const tplMeta = reactive({
@@ -1856,7 +1926,8 @@ const pageSettings = reactive({
   showPageGuides: true,
   showSeal: true,
   sealSubText: '合同专用章',
-  globalCustomCss: ''
+  globalCustomCss: '',
+  datasets: [] as ContractDataSet[]
 })
 
 const paperNaturalWidth = computed(() => (pageSettings.orientation === 'landscape' ? 1080 : 794))
@@ -2541,6 +2612,85 @@ async function runSqlBind() {
   } finally { runningSql.value = false }
 }
 
+function addDataSet(type: 'API' | 'SQL') {
+  const idx = pageSettings.datasets.length + 1
+  pageSettings.datasets.push({
+    id: `ds_${type.toLowerCase()}_${idx}`,
+    name: type === 'API' ? `业务接口数据集 ${idx}` : `数据库查询集 ${idx}`,
+    type,
+    method: 'GET',
+    url: type === 'API' ? 'http://127.0.0.1:8080/actuator/health' : '',
+    headersJson: '',
+    bodyJson: '',
+    sql: type === 'SQL' ? 'SELECT order_no AS "contractNo", title AS "projectName", amount AS "totalAmount", applicant_name AS "partyAContact" FROM oa_approval_order ORDER BY id DESC LIMIT 1' : ''
+  })
+  markDirty()
+}
+
+function countVarsByDataset(dsId: string): number {
+  return variables.value.filter((v) => v.datasetId === dsId).length
+}
+
+async function executeDataSets(targetDatasets: ContractDataSet[]) {
+  if (!targetDatasets.length) return
+  runningDatasets.value = true
+  datasetBatchMsg.value = ''
+  try {
+    const params: Record<string, string> = {}
+    for (const v of variables.value) {
+      if (v.key && v.defaultValue) params[v.key] = v.defaultValue
+    }
+    const { data } = await request.post<ApiResult<{ requestCount: number; totalCostMs: number; results: Record<string, any> }>>(
+      '/doc-studio/contract-templates/datasets/execute',
+      { datasets: targetDatasets, params }
+    )
+    const results = data.data?.results || {}
+    let updatedVars = 0
+    for (const ds of targetDatasets) {
+      const r = results[ds.id]
+      if (!r) continue
+      if (!r.ok) {
+        ds.lastError = r.error || '请求失败'
+        continue
+      }
+      ds.lastError = ''
+      ds.lastCostMs = r.costMs ?? 0
+      const vals: Record<string, string> = r.values || {}
+      ds.lastFieldCount = Object.keys(vals).length
+      if (Array.isArray(r.previewRows) && r.previewRows.length > 0) {
+        lastDatasetRows.value = r.previewRows
+      }
+      // 1. 优先填充显式绑定到该 datasetId 的变量（支持 fieldPath 别名映射）
+      for (const v of variables.value) {
+        if (v.sourceType === 'FIXED' || v.sourceType === 'FORMULA') continue
+        if (v.datasetId === ds.id) {
+          const hit = resolveFieldFromDataset(vals, v.key, v.fieldPath)
+          if (hit !== undefined) {
+            v.defaultValue = hit
+            updatedVars++
+          }
+        }
+      }
+      // 2. 若某 API/SQL 变量未显式选 datasetId，也尝试按同名 key 自动回填
+      for (const v of variables.value) {
+        if ((v.sourceType === 'API' || v.sourceType === 'SQL') && !v.datasetId) {
+          const hit = resolveFieldFromDataset(vals, v.key, v.fieldPath)
+          if (hit !== undefined) {
+            v.defaultValue = hit
+            v.datasetId = ds.id
+            updatedVars++
+          }
+        }
+      }
+    }
+    datasetBatchMsg.value = `并发执行 ${data.data?.requestCount ?? targetDatasets.length} 个数据集（共仅发 ${data.data?.requestCount ?? targetDatasets.length} 次请求，${data.data?.totalCostMs ?? 0}ms），已刷新 ${updatedVars} 个变量。`
+    viewMode.value = 'preview'
+    MessagePlugin.success(datasetBatchMsg.value)
+  } finally {
+    runningDatasets.value = false
+  }
+}
+
 async function runApiBind() {
   if (!apiUrl.value.trim()) { MessagePlugin.warning('请输入 HTTP 接口 URL'); return }
   runningApi.value = true
@@ -2594,11 +2744,20 @@ function applyTemplate(tpl: ContractTemplate) {
     pageSettings.showSeal = ps.showSeal !== false
     pageSettings.sealSubText = ps.sealSubText || '合同专用章'
     pageSettings.globalCustomCss = ps.globalCustomCss || ''
-  } catch { pageSettings.watermark = '' }
+    pageSettings.datasets = Array.isArray(ps.datasets) ? ps.datasets : []
+  } catch { pageSettings.watermark = ''; pageSettings.datasets = [] }
   try { blocks.value = JSON.parse(tpl.blocksJson) } catch { blocks.value = [] }
   try {
     const parsedVars = tpl.variablesJson ? JSON.parse(tpl.variablesJson) : []
-    variables.value = parsedVars.map((v: any) => ({ key: v.key || '', label: v.label || v.key || '', defaultValue: v.defaultValue || '', sourceType: v.sourceType || 'MANUAL', formula: v.formula || '' }))
+    variables.value = parsedVars.map((v: any) => ({
+      key: v.key || '',
+      label: v.label || v.key || '',
+      defaultValue: v.defaultValue || '',
+      sourceType: v.sourceType || 'MANUAL',
+      formula: v.formula || '',
+      datasetId: v.datasetId || '',
+      fieldPath: v.fieldPath || ''
+    }))
   } catch { variables.value = [] }
   selectedIdx.value = blocks.value.length > 0 ? 0 : -1
   undoStack.value = []
@@ -3202,7 +3361,8 @@ onBeforeUnmount(() => {
 .cs-row-3 { display: flex; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
 .cs-color-picker { width: 100%; height: 28px; border: 1px solid #cbd5e1; border-radius: 4px; cursor: pointer; padding: 2px; background: #fff; }
 .cs-vars-tip { font-size: 12px; color: #475569; margin-bottom: 10px; line-height: 1.5; }
-.cs-sql-msg { margin-top: 6px; font-size: 11.5px; color: #15803d; background: #f0fdf4; padding: 6px 8px; border-radius: 6px; }
+.cs-sql-msg { margin-top: 6px; font-size: 11.5px; color: #000000; background: #f1f5f9; padding: 6px 8px; border-radius: 6px; }
+.cs-ds-card { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; background: #ffffff; margin-top: 6px; }
 .cs-empty-tip { text-align: center; color: #94a3b8; font-size: 12px; padding: 36px 8px; }
 .cs-statusbar { display: flex; align-items: center; gap: 14px; padding: 5px 14px; background: #0f172a; color: #cbd5e1; font-size: 11.5px; flex-shrink: 0; white-space: nowrap; overflow: hidden; }
 .cs-dirty-dot { color: #fbbf24; margin-left: auto; }

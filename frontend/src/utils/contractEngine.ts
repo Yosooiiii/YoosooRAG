@@ -110,12 +110,28 @@ export interface ContractBlock {
   style?: BlockStyle
 }
 
+export interface ContractDataSet {
+  id: string
+  name: string
+  type: 'API' | 'SQL'
+  method?: 'GET' | 'POST'
+  url?: string
+  headersJson?: string
+  bodyJson?: string
+  sql?: string
+  lastCostMs?: number
+  lastFieldCount?: number
+  lastError?: string
+}
+
 export interface ContractVariable {
   key: string
   label: string
   defaultValue: string
   sourceType?: 'MANUAL' | 'FIXED' | 'SQL' | 'API' | 'FORMULA'
   formula?: string
+  datasetId?: string
+  fieldPath?: string
 }
 
 export function escapeHtml(s: string): string {
@@ -234,4 +250,26 @@ export function parseCustomCssString(css?: string): Record<string, string> {
     }
   }
   return res
+}
+
+/**
+ * 从单个数据集返回的扁平化键值映射中，按 fieldPath 或变量 key 解析对应字段值
+ */
+export function resolveFieldFromDataset(
+  values: Record<string, string> | undefined,
+  varKey: string,
+  fieldPath?: string
+): string | undefined {
+  if (!values) return undefined
+  const candidates = [fieldPath?.trim(), varKey?.trim()].filter(Boolean) as string[]
+  for (const cand of candidates) {
+    if (Object.prototype.hasOwnProperty.call(values, cand)) {
+      return values[cand]
+    }
+    const lowerCand = cand.toLowerCase()
+    for (const [k, v] of Object.entries(values)) {
+      if (k.toLowerCase() === lowerCand) return v
+    }
+  }
+  return undefined
 }

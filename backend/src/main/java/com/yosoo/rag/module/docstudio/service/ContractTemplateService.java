@@ -37,6 +37,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 @Slf4j
@@ -218,6 +220,41 @@ public class ContractTemplateService {
                 }
             } catch (Exception ex) {
                 log.debug("业务引用按 orderId 填充跳过: {}", ex.getMessage());
+            }
+        }
+
+        // 2.5 若模板配置了多数据集 (pageSettingsJson.datasets)，按 datasetId 去重并发拉取（每个接口/SQL 仅执行 1 次）
+        if (StringUtils.hasText(tpl.getPageSettingsJson()) && StringUtils.hasText(tpl.getVariablesJson())) {
+            try {
+                Map<String, Object> ps = objectMapper.readValue(tpl.getPageSettingsJson(), new TypeReference<>() {});
+                if (ps.get("datasets") instanceof List<?> rawDs && !rawDs.isEmpty()) {
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> datasets = (List<Map<String, Object>>) rawDs;
+                    Map<String, Object> batchRes = executeDataSetsBatch(datasets, queryParams != null ? queryParams : Map.of(), null);
+                    @SuppressWarnings("unchecked")
+                    Map<String, Map<String, Object>> dsResults = (Map<String, Map<String, Object>>) batchRes.get("results");
+                    List<Map<String, Object>> varDefs = objectMapper.readValue(tpl.getVariablesJson(), new TypeReference<>() {});
+                    if (dsResults != null) {
+                        for (Map<String, Object> vd : varDefs) {
+                            String vKey = String.valueOf(vd.getOrDefault("key", ""));
+                            String srcType = String.valueOf(vd.getOrDefault("sourceType", "MANUAL"));
+                            if (!StringUtils.hasText(vKey) || "FIXED".equals(srcType)) continue;
+                            String dsId = vd.get("datasetId") != null ? String.valueOf(vd.get("datasetId")).trim() : "";
+                            String fieldPath = vd.get("fieldPath") != null ? String.valueOf(vd.get("fieldPath")).trim() : "";
+                            if (StringUtils.hasText(dsId) && dsResults.containsKey(dsId)) {
+                                Map<String, Object> one = dsResults.get(dsId);
+                                if (Boolean.TRUE.equals(one.get("ok")) && one.get("values") instanceof Map<?, ?> vals) {
+                                    String resolvedVal = lookupDatasetField(vals, vKey, fieldPath);
+                                    if (resolvedVal != null) {
+                                        resolvedVars.put(vKey, resolvedVal);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ex) {
+                log.debug("业务预览页多数据集自动装配跳过: {}", ex.getMessage());
             }
         }
 
@@ -423,6 +460,112 @@ public class ContractTemplateService {
         res.put("sqlPresets", sqlPresets);
         res.put("allowedTables", ALLOWED_TABLES);
         return res;
+    }
+
+    /**
+     * 积木报表风格多数据集批量去重并发执行引擎：
+     * - 按 dataset.id 去重，N 个变量共享同一个数据集时，该 HTTP 接口或 SQL 查询仅执行 1 次；
+     * - 多个不同数据集通过 CompletableFuture 并发拉取，显著降低整体耗时；
+     * - 支持在 URL / Body / SQL 中通过 {{orderId}} 等占位符注入业务参数。
+     */
+    public Map<String, Object> executeDataSetsBatch(List<Map<String, Object>> datasets,
+                                                    Map<String, String> params,
+                                                    LoginUser user) {
+        long t0 = System.currentTimeMillis();
+        Map<String, Map<String, Object>> uniqueDatasets = new LinkedHashMap<>();
+        if (datasets != null) {
+            for (Map<String, Object> ds : datasets) {
+                if (ds == null) continue;
+                String id = String.valueOf(ds.getOrDefault("id", "")).trim();
+                if (StringUtils.hasText(id) && !uniqueDatasets.containsKey(id)) {
+                    uniqueDatasets.put(id, ds);
+                }
+            }
+        }
+
+        Map<String, Map<String, Object>> results = new ConcurrentHashMap<>();
+        List<CompletableFuture<Void>> futures = new ArrayList<>();
+
+        for (Map.Entry<String, Map<String, Object>> entry : uniqueDatasets.entrySet()) {
+            String dsId = entry.getKey();
+            Map<String, Object> ds = entry.getValue();
+            futures.add(CompletableFuture.runAsync(() -> {
+                Map<String, Object> itemRes = new LinkedHashMap<>();
+                try {
+                    String type = String.valueOf(ds.getOrDefault("type", "API")).trim().toUpperCase(Locale.ROOT);
+                    if ("SQL".equals(type)) {
+                        String rawSql = interpolateParams(String.valueOf(ds.getOrDefault("sql", "")), params, true);
+                        Map<String, Object> sqlRes = executeReadOnlySqlBind(rawSql, user);
+                        itemRes.put("ok", true);
+                        itemRes.put("type", "SQL");
+                        itemRes.put("values", sqlRes.get("values"));
+                        itemRes.put("previewRows", sqlRes.get("previewRows"));
+                        itemRes.put("costMs", sqlRes.get("costMs"));
+                    } else {
+                        String rawUrl = interpolateParams(String.valueOf(ds.getOrDefault("url", "")), params, false);
+                        String method = String.valueOf(ds.getOrDefault("method", "GET"));
+                        String headersJson = ds.get("headersJson") != null ? String.valueOf(ds.get("headersJson")) : "";
+                        String bodyJson = ds.get("bodyJson") != null
+                                ? interpolateParams(String.valueOf(ds.get("bodyJson")), params, false) : "";
+                        Map<String, Object> apiRes = executeApiBind(rawUrl, method, headersJson, bodyJson, user);
+                        itemRes.put("ok", true);
+                        itemRes.put("type", "API");
+                        itemRes.put("values", apiRes.get("values"));
+                        itemRes.put("previewRows", apiRes.get("previewRows"));
+                        itemRes.put("costMs", apiRes.get("costMs"));
+                    }
+                } catch (Exception ex) {
+                    itemRes.put("ok", false);
+                    itemRes.put("error", ex.getMessage());
+                    itemRes.put("values", Map.of());
+                }
+                results.put(dsId, itemRes);
+            }));
+        }
+
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("requestCount", uniqueDatasets.size());
+        resp.put("totalCostMs", System.currentTimeMillis() - t0);
+        resp.put("results", new LinkedHashMap<>(results));
+        return resp;
+    }
+
+    private String interpolateParams(String template, Map<String, String> params, boolean sqlSafe) {
+        if (!StringUtils.hasText(template) || params == null || params.isEmpty()) {
+            return template != null ? template : "";
+        }
+        String out = template;
+        for (Map.Entry<String, String> e : params.entrySet()) {
+            if (!StringUtils.hasText(e.getKey()) || e.getValue() == null) continue;
+            String val = e.getValue().trim();
+            if (sqlSafe) {
+                // SQL 参数仅允许安全字母数字与下划线横杠，杜绝注入
+                val = val.replaceAll("[^a-zA-Z0-9_\\-.]", "");
+            }
+            out = out.replace("{{" + e.getKey().trim() + "}}", val);
+        }
+        return out;
+    }
+
+    private String lookupDatasetField(Map<?, ?> values, String varKey, String fieldPath) {
+        List<String> candidates = new ArrayList<>();
+        if (StringUtils.hasText(fieldPath)) candidates.add(fieldPath);
+        if (StringUtils.hasText(varKey)) candidates.add(varKey);
+        for (String cand : candidates) {
+            if (values.containsKey(cand) && values.get(cand) != null) {
+                return String.valueOf(values.get(cand));
+            }
+            String lower = cand.toLowerCase(Locale.ROOT);
+            for (Map.Entry<?, ?> entry : values.entrySet()) {
+                if (entry.getKey() != null && String.valueOf(entry.getKey()).toLowerCase(Locale.ROOT).equals(lower)
+                        && entry.getValue() != null) {
+                    return String.valueOf(entry.getValue());
+                }
+            }
+        }
+        return null;
     }
 
     /**
