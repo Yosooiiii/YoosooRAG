@@ -11,6 +11,12 @@ import com.yosoo.rag.module.rag.pipeline.DocumentOcrService;
 import com.yosoo.rag.module.system.service.AuditLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.poi.xwpf.usermodel.IBodyElement;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFParagraph;
+import org.apache.poi.xwpf.usermodel.XWPFTable;
+import org.apache.poi.xwpf.usermodel.XWPFTableCell;
+import org.apache.poi.xwpf.usermodel.XWPFTableRow;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.reader.tika.TikaDocumentReader;
@@ -19,12 +25,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -46,6 +54,12 @@ public class ContractDocAiParserService {
             "^(第[一二三四五六七八九十百\\d]+条[\\s、：:]*.*|[一二三四五六七八九十]+、[\\s]*.*|\\d+[、.．]\\s*[^\\d].*)$"
     );
     private static final Pattern SUB_ITEM_PATTERN = Pattern.compile("^\\d+\\.\\d+(?:\\.\\d+)?[\\s、：:].*");
+    private static final Set<String> TABLE_HEADER_KEYWORDS = Set.of(
+            "序号", "产品名称", "商品名称", "品名", "规格型号", "品牌规格", "型号", "规格",
+            "计量单位", "单位", "数量", "合同单价", "暂定单价", "单价", "含税单价",
+            "含税金额", "金额", "小计", "备注", "交货期", "交货地点", "税率",
+            "项目", "阶段", "比例", "触发条件", "结算金额", "附件名称", "要求", "说明"
+    );
 
     private final DocumentOcrService documentOcrService;
     private final LlmProviderService llmProviderService;
@@ -112,6 +126,12 @@ public class ContractDocAiParserService {
         if ("txt".equals(ext) || "md".equals(ext)) {
             return new String(bytes, StandardCharsets.UTF_8).trim();
         }
+        if ("docx".equals(ext)) {
+            String structured = tryExtractStructuredDocx(bytes);
+            if (StringUtils.hasText(structured)) {
+                return structured;
+            }
+        }
         if (documentOcrService.isImageExtension(ext)) {
             return documentOcrService.extractAndCleanText(bytes, filename);
         }
@@ -140,6 +160,42 @@ public class ContractDocAiParserService {
         } catch (Exception ex) {
             log.error("Tika 解析合同文档失败: {}", filename, ex);
             throw new BusinessException(ErrorCode.BAD_REQUEST, "文档解析失败: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * 使用 Apache POI 直接按文档物理顺序读取 Word (.docx) 的段落与原生表格，
+     * 将每个表格编码为 [[TABLE_ROW]] cell1 || cell2 || ... 保留完整行列结构，彻底避免 Tika 扁平化丢表。
+     */
+    private String tryExtractStructuredDocx(byte[] bytes) {
+        try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(bytes))) {
+            StringBuilder sb = new StringBuilder();
+            for (IBodyElement el : doc.getBodyElements()) {
+                if (el instanceof XWPFParagraph p) {
+                    String txt = p.getText();
+                    if (StringUtils.hasText(txt)) {
+                        sb.append(txt.trim()).append("\n");
+                    }
+                } else if (el instanceof XWPFTable tbl) {
+                    sb.append("[[TABLE_START]]\n");
+                    for (XWPFTableRow row : tbl.getRows()) {
+                        List<String> cells = new ArrayList<>();
+                        for (XWPFTableCell cell : row.getTableCells()) {
+                            String cellTxt = cell.getText() != null
+                                    ? cell.getText().replaceAll("\\s+", " ").trim() : "";
+                            cells.add(cellTxt);
+                        }
+                        if (cells.stream().anyMatch(StringUtils::hasText)) {
+                            sb.append("[[TABLE_ROW]]").append(String.join(" || ", cells)).append("\n");
+                        }
+                    }
+                    sb.append("[[TABLE_END]]\n");
+                }
+            }
+            return sb.toString().trim();
+        } catch (Exception ex) {
+            log.warn("POI 原生解析 docx 表格失败，回退 Tika: {}", ex.getMessage());
+            return null;
         }
     }
 
@@ -287,20 +343,81 @@ public class ContractDocAiParserService {
             blocks.add(parties);
         }
 
-        // 5. 若包含商品明细/价款关键词，自动生成商品表/金额表组件
-        if (isTrade && (text.contains("规格型号") || text.contains("计量单位") || text.contains("产品名称"))) {
-            Map<String, Object> tbl = new LinkedHashMap<>();
-            tbl.put("type", "trade_table");
-            tbl.put("title", "1、产品明细与价款");
-            tbl.put("tableHeaders", List.of("产品名称", "规格型号", "计量单位", "数量", "单价", "含税金额", "备注"));
-            tbl.put("tableCells", List.of(List.of("{{productName}}", "{{specModel}}", "吨", "{{quantity}}", "¥{{unitPrice}}", "¥{{totalAmount}}", "/")));
-            tbl.put("totalAmount", "{{totalAmount}}");
-            blocks.add(tbl);
-            addVarIfPresent(variables, "productName", "产品名称", "待补充产品", "MANUAL");
-            addVarIfPresent(variables, "specModel", "规格型号", "标准规格", "MANUAL");
-            addVarIfPresent(variables, "quantity", "数量", "100", "MANUAL");
-            addVarIfPresent(variables, "unitPrice", "单价", "1000.00", "MANUAL");
-        } else if (!totalAmount.isEmpty() || text.contains("付款方式") || text.contains("合同价款")) {
+        // 5. 智能分段拆解条款与原生/扁平表格（识别结构化表格、标准条款、多级子条款、保密条款、争议解决）
+        String currentTitle = null;
+        StringBuilder currentBody = new StringBuilder();
+        List<String> currentSubItems = new ArrayList<>();
+        int clauseCount = 0;
+        boolean parsedAnyTable = false;
+
+        for (int i = bodyStartIdx; i < lines.size(); i++) {
+            String line = lines.get(i);
+
+            // 5a. 原生 Word (.docx) POI 提取的精确表格块
+            if ("[[TABLE_START]]".equals(line)) {
+                List<List<String>> rawTableRows = new ArrayList<>();
+                while (i + 1 < lines.size() && !"[[TABLE_END]]".equals(lines.get(i + 1))) {
+                    i++;
+                    String rowLine = lines.get(i);
+                    if (rowLine.startsWith("[[TABLE_ROW]]")) {
+                        String payload = rowLine.substring("[[TABLE_ROW]]".length());
+                        String[] parts = payload.split("\\s*\\|\\|\\s*", -1);
+                        List<String> r = new ArrayList<>();
+                        for (String p : parts) r.add(p.trim());
+                        rawTableRows.add(r);
+                    }
+                }
+                if (i + 1 < lines.size() && "[[TABLE_END]]".equals(lines.get(i + 1))) i++;
+                // 过滤掉末尾买卖双方签章表（由末尾 trade_signature 专门渲染）
+                if (!rawTableRows.isEmpty() && !isSignatureTable(rawTableRows)) {
+                    String tblTitle = (currentTitle != null && currentBody.isEmpty() && currentSubItems.isEmpty())
+                            ? currentTitle : "";
+                    if (StringUtils.hasText(tblTitle)) {
+                        currentTitle = null;
+                    } else {
+                        flushClauseBlock(blocks, currentTitle, currentBody, currentSubItems);
+                        currentTitle = null;
+                        currentBody.setLength(0);
+                        currentSubItems.clear();
+                    }
+                    blocks.add(buildTableBlockFromRows(tblTitle, rawTableRows));
+                    parsedAnyTable = true;
+                }
+                continue;
+            }
+
+            // 跳过已在抬头/签章中处理的杂项行
+            if (line.startsWith("卖方") && line.length() < 40 && i < bodyStartIdx + 6) continue;
+            if (line.startsWith("买方") && line.length() < 40 && i < bodyStartIdx + 6) continue;
+            if (line.startsWith("合同编号") || line.startsWith("签订地点") || line.startsWith("签订时间")) continue;
+            if (line.contains("开户银行") || line.contains("法定代表人") || line.contains("邮政编码")) continue;
+
+            if (SUB_ITEM_PATTERN.matcher(line).matches()) {
+                currentSubItems.add(parameterizeText(line, parameterize, contractNo, partyA, partyB, totalAmount, isTrade));
+            } else if (CLAUSE_HEADER_PATTERN.matcher(line).matches() && line.length() <= 60) {
+                if (flushClauseBlock(blocks, currentTitle, currentBody, currentSubItems)) {
+                    parsedAnyTable = true;
+                }
+                currentTitle = line;
+                currentBody.setLength(0);
+                currentSubItems.clear();
+                clauseCount++;
+                if (clauseCount >= 26) break;
+            } else {
+                String processed = parameterizeText(line, parameterize, contractNo, partyA, partyB, totalAmount, isTrade);
+                if (currentTitle == null) {
+                    currentTitle = "合同前言与总则";
+                }
+                if (!currentBody.isEmpty()) currentBody.append("\n");
+                currentBody.append(processed);
+            }
+        }
+        if (flushClauseBlock(blocks, currentTitle, currentBody, currentSubItems)) {
+            parsedAnyTable = true;
+        }
+
+        // 若文档含金额关键词且未识别出任何明细表，补充标准付款金额表
+        if (!parsedAnyTable && (!totalAmount.isEmpty() || text.contains("付款方式") || text.contains("合同价款"))) {
             Map<String, Object> amtTbl = new LinkedHashMap<>();
             amtTbl.put("type", "amount_table");
             amtTbl.put("title", "合同价款与付款计划");
@@ -311,40 +428,6 @@ public class ContractDocAiParserService {
             ));
             blocks.add(amtTbl);
         }
-
-        // 6. 智能分段拆解条款（识别标准条款 / 多级子条款 / 保密条款 / 争议解决）
-        String currentTitle = null;
-        StringBuilder currentBody = new StringBuilder();
-        List<String> currentSubItems = new ArrayList<>();
-        int clauseCount = 0;
-
-        for (int i = bodyStartIdx; i < lines.size(); i++) {
-            String line = lines.get(i);
-            // 跳过已在抬头/签章中处理的杂项行
-            if (line.startsWith("卖方") && line.length() < 40 && i < bodyStartIdx + 6) continue;
-            if (line.startsWith("买方") && line.length() < 40 && i < bodyStartIdx + 6) continue;
-            if (line.startsWith("合同编号") || line.startsWith("签订地点") || line.startsWith("签订时间")) continue;
-            if (line.contains("开户银行") || line.contains("法定代表人") || line.contains("邮政编码")) continue;
-
-            if (SUB_ITEM_PATTERN.matcher(line).matches()) {
-                currentSubItems.add(parameterizeText(line, parameterize, contractNo, partyA, partyB, totalAmount, isTrade));
-            } else if (CLAUSE_HEADER_PATTERN.matcher(line).matches() && line.length() <= 60) {
-                flushClauseBlock(blocks, currentTitle, currentBody, currentSubItems);
-                currentTitle = line;
-                currentBody.setLength(0);
-                currentSubItems.clear();
-                clauseCount++;
-                if (clauseCount >= 22) break; // 防止超长附页导致画布臃肿
-            } else {
-                String processed = parameterizeText(line, parameterize, contractNo, partyA, partyB, totalAmount, isTrade);
-                if (currentTitle == null) {
-                    currentTitle = "合同前言与总则";
-                }
-                if (!currentBody.isEmpty()) currentBody.append("\n");
-                currentBody.append(processed);
-            }
-        }
-        flushClauseBlock(blocks, currentTitle, currentBody, currentSubItems);
 
         // 7. 末尾自动拼装签章块
         if (isTrade || text.contains("开户银行")) {
@@ -379,9 +462,15 @@ public class ContractDocAiParserService {
         return result;
     }
 
-    private void flushClauseBlock(List<Map<String, Object>> blocks, String title,
-                                  StringBuilder body, List<String> subItems) {
-        if (!StringUtils.hasText(title) && body.isEmpty() && subItems.isEmpty()) return;
+    /**
+     * 将当前累积的章节写入 blocks；若检测到正文为 PDF/Tika 扁平化后的表格（每行一个单元格），
+     * 自动重构为真正的 trade_table / custom_table 表格组件。
+     *
+     * @return 是否生成了表格组件
+     */
+    private boolean flushClauseBlock(List<Map<String, Object>> blocks, String title,
+                                     StringBuilder body, List<String> subItems) {
+        if (!StringUtils.hasText(title) && body.isEmpty() && subItems.isEmpty()) return false;
         String safeTitle = StringUtils.hasText(title) ? title : "合同条款";
         if (!subItems.isEmpty()) {
             Map<String, Object> blk = new LinkedHashMap<>();
@@ -392,9 +481,17 @@ public class ContractDocAiParserService {
             items.addAll(subItems);
             blk.put("subItems", items);
             blocks.add(blk);
-            return;
+            return false;
         }
         String content = body.toString().trim();
+
+        // 优先尝试将逐行单元格文本重构为真实表格组件（解决 PDF/Tika 表格变纯文字问题）
+        Map<String, Object> reconstructedTable = tryReconstructFlatTable(safeTitle, content);
+        if (reconstructedTable != null) {
+            blocks.add(reconstructedTable);
+            return true;
+        }
+
         if (content.isEmpty() && safeTitle.contains("：")) {
             int idx = safeTitle.indexOf("：");
             Map<String, Object> ul = new LinkedHashMap<>();
@@ -402,7 +499,16 @@ public class ContractDocAiParserService {
             ul.put("title", safeTitle.substring(0, idx + 1));
             ul.put("content", safeTitle.substring(idx + 1).trim());
             blocks.add(ul);
-            return;
+            return false;
+        }
+        if (content.isEmpty()) {
+            // 仅章节大标题（如“第一条 产品名称、数量、价款及交(提)货时间”），渲染为独立标题而非“详见原文档约定”
+            Map<String, Object> heading = new LinkedHashMap<>();
+            heading.put("type", "heading");
+            heading.put("title", safeTitle);
+            heading.put("level", "h3");
+            blocks.add(heading);
+            return false;
         }
         Map<String, Object> blk = new LinkedHashMap<>();
         String type = "clause";
@@ -410,8 +516,120 @@ public class ContractDocAiParserService {
         else if (safeTitle.contains("违约") || safeTitle.contains("争议") || safeTitle.contains("管辖")) type = "dispute";
         blk.put("type", type);
         blk.put("title", safeTitle);
-        blk.put("content", content.isEmpty() ? "（详见原文档约定）" : content);
+        blk.put("content", content);
         blocks.add(blk);
+        return false;
+    }
+
+    private boolean isSignatureTable(List<List<String>> rows) {
+        String joined = rows.stream().flatMap(List::stream).reduce("", (a, b) -> a + " " + b);
+        return (joined.contains("开户银行") || joined.contains("法定代表人")) && joined.contains("卖") && joined.contains("买");
+    }
+
+    private Map<String, Object> buildTableBlockFromRows(String title, List<List<String>> rawRows) {
+        List<String> headers = new ArrayList<>(rawRows.getFirst());
+        List<List<String>> dataRows = new ArrayList<>();
+        String totalAmt = "";
+        for (int i = 1; i < rawRows.size(); i++) {
+            List<String> row = rawRows.get(i);
+            String firstCell = row.isEmpty() ? "" : row.getFirst();
+            if (firstCell.contains("总金额") || firstCell.contains("合计")) {
+                for (int c = 1; c < row.size(); c++) {
+                    if (StringUtils.hasText(row.get(c))) {
+                        totalAmt = row.get(c);
+                        break;
+                    }
+                }
+            } else {
+                List<String> normalized = new ArrayList<>();
+                for (int c = 0; c < headers.size(); c++) {
+                    normalized.add(c < row.size() ? row.get(c) : "");
+                }
+                dataRows.add(normalized);
+            }
+        }
+        Map<String, Object> tbl = new LinkedHashMap<>();
+        tbl.put("type", StringUtils.hasText(totalAmt) ? "trade_table" : "custom_table");
+        if (StringUtils.hasText(title)) tbl.put("title", title);
+        tbl.put("tableHeaders", headers);
+        tbl.put("tableCells", dataRows.isEmpty() ? List.of(headers.stream().map(h -> "").toList()) : dataRows);
+        if (StringUtils.hasText(totalAmt)) tbl.put("totalAmount", totalAmt);
+        return tbl;
+    }
+
+    /**
+     * 智能还原被 PDF/Tika 拍平为“一行一格”的表格文本，例如：
+     * 产品名称 / 规格型号 / 计量单位 / 数量 / 合同单价 / 金额 / 备注 / 铝锭 / （重熔用铝锭） / 铝锭.AL99.70 / 吨 / 700 / 18500 / / / / 总金额（人民币） / /
+     */
+    private Map<String, Object> tryReconstructFlatTable(String title, String content) {
+        if (!StringUtils.hasText(content)) return null;
+        String[] split = content.split("\n");
+        List<String> rawLines = new ArrayList<>();
+        for (String s : split) {
+            String t = s.trim();
+            if (!t.isEmpty()) rawLines.add(t);
+        }
+        if (rawLines.size() < 4) return null;
+
+        // 1. 识别连续表头列数
+        List<String> headers = new ArrayList<>();
+        int idx = 0;
+        while (idx < rawLines.size() && idx < 12 && isTableHeaderCell(rawLines.get(idx))) {
+            headers.add(rawLines.get(idx));
+            idx++;
+        }
+        if (headers.size() < 2) return null;
+
+        // 2. 合并单元格内折行的括号补充说明（如“铝锭” + “（重熔用铝锭）” -> “铝锭（重熔用铝锭）”）
+        List<String> valueCells = new ArrayList<>();
+        String totalAmt = "";
+        for (int i = idx; i < rawLines.size(); i++) {
+            String cur = rawLines.get(i);
+            if (cur.contains("总金额") || cur.equals("合计") || cur.startsWith("合计（") || cur.startsWith("合计(")) {
+                if (i + 1 < rawLines.size()) {
+                    totalAmt = rawLines.get(i + 1).trim();
+                } else {
+                    totalAmt = "/";
+                }
+                break;
+            }
+            if ((cur.startsWith("（") || cur.startsWith("(")) && !valueCells.isEmpty()) {
+                int last = valueCells.size() - 1;
+                valueCells.set(last, valueCells.get(last) + cur);
+            } else {
+                valueCells.add(cur);
+            }
+        }
+        if (valueCells.isEmpty()) return null;
+
+        int cols = headers.size();
+        List<List<String>> rows = new ArrayList<>();
+        for (int i = 0; i < valueCells.size(); i += cols) {
+            List<String> row = new ArrayList<>();
+            for (int c = 0; c < cols; c++) {
+                row.add(i + c < valueCells.size() ? valueCells.get(i + c) : "");
+            }
+            rows.add(row);
+        }
+
+        Map<String, Object> tbl = new LinkedHashMap<>();
+        tbl.put("type", StringUtils.hasText(totalAmt) ? "trade_table" : "custom_table");
+        tbl.put("title", title);
+        tbl.put("tableHeaders", headers);
+        tbl.put("tableCells", rows);
+        if (StringUtils.hasText(totalAmt)) {
+            tbl.put("totalAmount", totalAmt);
+        }
+        return tbl;
+    }
+
+    private boolean isTableHeaderCell(String line) {
+        if (line.length() > 14) return false;
+        if (TABLE_HEADER_KEYWORDS.contains(line)) return true;
+        for (String kw : TABLE_HEADER_KEYWORDS) {
+            if (line.contains(kw) && line.length() <= 10) return true;
+        }
+        return false;
     }
 
     @SuppressWarnings("unchecked")
